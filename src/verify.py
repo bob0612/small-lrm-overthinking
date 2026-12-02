@@ -103,6 +103,59 @@ EXTRA_CLAIMS = [
 ]
 
 
+R1 = "r1-distill-1.5b"
+# Claims about the second model family: (where, description, function of (summary, extra), paper value, decimals)
+R1_CLAIMS = [
+    ("V-E", "R1-Distill accuracy (%)", lambda S, E: pct(S[R1]["all"]["acc_end"]), 81.5, 1),
+    ("V-E", "R1-Distill flip rate (%)", lambda S, E: pct(S[R1]["all"]["flip_rate"]), 5.0, 1),
+    ("V-E", "R1-Distill flip rate CI low (%)", lambda S, E: pct(S[R1]["all"]["flip_rate_ci"][0]), 4.1, 1),
+    ("V-E", "R1-Distill flip rate CI high (%)", lambda S, E: pct(S[R1]["all"]["flip_rate_ci"][1]), 6.1, 1),
+    ("V-E", "R1-Distill thinking after first correct (%)",
+     lambda S, E: pct(S[R1]["all"]["mean_wasted_fraction_after_first_correct"]), 66, 0),
+    ("V-E", "R1-Distill oracle saving (%)", lambda S, E: saved(S[R1]["all"], S[R1]["all"]["tokens_oracle"]), 51, 0),
+    ("V-E", "R1-Distill AUC confidence (oriented)",
+     lambda S, E: 1 - S[R1]["all"]["flip_predictors"]["conf_at_first_correct"]["auc_flip_vs_kept"], 0.68, 2),
+    ("V-E", "R1-Distill AUC position (oriented)",
+     lambda S, E: 1 - S[R1]["all"]["flip_predictors"]["relative_position"]["auc_flip_vs_kept"], 0.72, 2),
+    ("V-E", "R1-Distill CV saving at 0.5 pp (%)", lambda S, E: saved(S[R1]["all"], S[R1]["all"]["cv"]["tokens"]), 27.8, 1),
+    ("V-E", "R1-Distill CV saving at 2 pp (%)",
+     lambda S, E: saved(S[R1]["all"], S[R1]["all"]["cv_by_tolerance"]["0.02"]["tokens"]), 35.6, 1),
+    ("V-E", "rule fires early on R1-Distill (%)", lambda S, E: pct(E["precision"][R1]["fires_early"]), 54, 0),
+    ("V-E", "rule fires early, Qwen3 min (%)",
+     lambda S, E: pct(min(E["precision"][m]["fires_early"] for m in M)), 62, 0),
+    ("V-E", "rule fires early, Qwen3 max (%)",
+     lambda S, E: pct(max(E["precision"][m]["fires_early"] for m in M)), 84, 0),
+    ("V-E", "stop answer is final, R1-Distill (%)", lambda S, E: pct(E["precision"][R1]["stop_equals_final"]), 93, 0),
+    ("V-E", "stop answer is final, Qwen3 min (%)",
+     lambda S, E: pct(min(E["precision"][m]["stop_equals_final"] for m in M)), 81, 0),
+    ("V-E", "stop answer is final, Qwen3 max (%)",
+     lambda S, E: pct(max(E["precision"][m]["stop_equals_final"] for m in M)), 89, 0),
+    ("V-E", "R1-Distill detector saving at 0.5 pp (%)",
+     lambda S, E: pct(E["detector"]["per_model"][R1]["0.005"]["det_saved"]), 19.1, 1),
+    ("V-E", "R1-tuned rule on Qwen3, worst loss (pp)",
+     lambda S, E: pct(min(E["transfer"]["0.005"][f"{R1}->{m}"]["delta_acc"] for m in M)), -7.4, 1),
+    ("V-E", "R1-tuned rule on Qwen3, smallest loss (pp)",
+     lambda S, E: pct(max(E["transfer"]["0.005"][f"{R1}->{m}"]["delta_acc"] for m in M)), -5.5, 1),
+    ("V-E", "Qwen3-tuned rules (1.7B/4B) on R1, min saving (%)",
+     lambda S, E: pct(min(E["transfer"]["0.02"][f"{m}->{R1}"]["saved"] for m in M[1:])), 4, 0),
+    ("V-E", "Qwen3-tuned rules (1.7B/4B) on R1, max saving (%)",
+     lambda S, E: pct(max(E["transfer"]["0.02"][f"{m}->{R1}"]["saved"] for m in M[1:])), 7, 0),
+    ("V-E", "R1-Distill changed after stabilisation, clean (%)",
+     lambda S, E: pct(S[R1]["intervene"]["after_stabilization"]["clean"]["changed"]), 1.2, 1),
+    ("V-E", "R1-Distill changed before stabilisation, clean (%)",
+     lambda S, E: pct(S[R1]["intervene"]["before_stabilization"]["clean"]["changed"]), 25.8, 1),
+    ("V-E", "R1-Distill paired effect (pp)", lambda S, E: pct(S[R1]["intervene"]["paired_effect"]["effect"]), 6.2, 1),
+    ("V-E", "R1-Distill paired effect CI low", lambda S, E: pct(S[R1]["intervene"]["paired_effect"]["ci"][0]), 2.2, 1),
+    ("V-E", "R1-Distill paired effect CI high", lambda S, E: pct(S[R1]["intervene"]["paired_effect"]["ci"][1]), 10.4, 1),
+    ("V-E", "R1-Distill accuracy drop after corruption (pp)",
+     lambda S, E: pct(S[R1]["intervene"]["all"]["accuracy_drop"]), 0.8, 1),
+    ("V-E", "R1-Distill forced continuations, min (%)",
+     lambda S, E: pct(S[R1]["intervene"]["all"]["forced_range"][0]), 13, 0),
+    ("V-E", "R1-Distill forced continuations, max (%)",
+     lambda S, E: pct(S[R1]["intervene"]["all"]["forced_range"][1]), 33, 0),
+]
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "results/summary/summary.json"
     S = json.load(open(path))
@@ -125,6 +178,13 @@ def main():
                 bad += not ok
                 n += 1
                 print(f"{where:8} {desc:50} {m:11} {want:8.{dec}f} {got:11.{dec}f}  {'ok' if ok else 'MISMATCH'}")
+        if R1 in S and R1 in E.get("precision", {}):
+            for where, desc, fn, want, dec in R1_CLAIMS:
+                got = round(fn(S, E), dec) + 0.0
+                ok = abs(got - want) < 10 ** (-dec) / 2 + 1e-9
+                bad += not ok
+                n += 1
+                print(f"{where:8} {desc:50} {R1:11} {want:8.{dec}f} {got:11.{dec}f}  {'ok' if ok else 'MISMATCH'}")
     print(f"\n{n - bad}/{n} claims match the report.")
     sys.exit(1 if bad else 0)
 

@@ -257,16 +257,37 @@ def detector(runs):
     return out
 
 
+# ---------------------------------------------------------------- why rules work on one model and not another
+def rule_precision(runs, k=4, tau=0.7):
+    """For one fixed consistency+confidence rule: how often it fires before the end of thinking, and how often the
+    answer it stops on is already the model's final answer."""
+    from src.analysis import rule_cons_conf
+
+    ru = rule_cons_conf(k, tau)
+    out = {}
+    for m, tr in runs.items():
+        fire = agree = 0
+        for r in tr:
+            ps = r["probes"]
+            j = next((i for i in range(len(ps) - 1) if ru[2](ps, i)), None)
+            if j is not None:
+                fire += 1
+                agree += same(ps[j]["ans"], ps[-1]["ans"])
+        out[m] = dict(rule=f"cons+conf k={k} tau={tau}", fires_early=round(fire / len(tr), 4),
+                      stop_equals_final=round(agree / max(fire, 1), 4))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--only", nargs="*", default=["transfer", "interval", "detector"])
+    ap.add_argument("--only", nargs="*", default=["transfer", "interval", "detector", "precision"])
     a = ap.parse_args()
     runs = {os.path.basename(rd.rstrip("/")): load_traces(rd) for rd in a.runs}
     path = os.path.join(a.out, "extra.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
-    for name, fn in [("transfer", transfer), ("interval", interval), ("detector", detector)]:
+    for name, fn in [("transfer", transfer), ("interval", interval), ("detector", detector), ("precision", rule_precision)]:
         if name in a.only:
             res[name] = fn(runs)
             print(name, "done", flush=True)

@@ -13,15 +13,16 @@
 \begin{abstract}
 Reasoning models often keep thinking after they already hold the right answer, and sometimes talk themselves out of it.
 Prior work measures this harmful overthinking on models of 4B parameters and up, and locates the ideal stopping point
-with the gold answer. We study it at the small end of the scale, in Qwen3-0.6B, 1.7B and 4B. We ask how often these
-models abandon a correct answer, whether stopping rules that use no gold answer and no training can recover the savings
-of an ideal stop, and whether the thinking after the answer settles still matters. We force an answer every
-$\sim$128 thinking tokens in 6{,}360 traces on GSM8K, MATH-500 and AIME 2024/25. Correct-then-wrong traces fall from
-5.7\% at 0.6B to 1.7\% at 4B, while the share of thinking spent after the first correct answer rises from 57\% to
-75\%. Stopping at the first correct answer would be up to 5.7 points more accurate and 36--62\% cheaper, yet
-cross-validated consistency and confidence rules save only 0--5\% of tokens at equal accuracy. Once the answer
-stabilises it no longer changes, and a corrupted number in the trace is absorbed rather than propagated. Code and data:
-\repo.
+with the gold answer. We study it at the small end of the scale, in Qwen3-0.6B, 1.7B and 4B, with
+DeepSeek-R1-Distill-Qwen-1.5B as a second training recipe. We ask how often these models abandon a correct answer,
+whether stopping rules that use no gold answer can recover the savings of an ideal stop, and whether the thinking after
+the answer settles still matters. We force an answer every $\sim$128 thinking tokens in 8{,}480 traces on GSM8K,
+MATH-500 and AIME 2024/25. Correct-then-wrong traces fall from 5.7\% at 0.6B to 1.7\% at 4B, while the share of thinking
+spent after the first correct answer rises from 57\% to 75\%. Stopping at the first correct answer would be up to 5.7
+points more accurate and 36--62\% cheaper, yet for Qwen3 cross-validated consistency and confidence rules save only
+0--5\% of tokens at equal accuracy, and a learned stabilisation detector at most 9\%. The same rules save 28\% on
+R1-Distill, but thresholds do not transfer between the two models. Once the answer stabilises it no longer changes,
+and in Qwen3 a corrupted number in the trace is absorbed rather than propagated. Code and data: \repo.
 \end{abstract}
 
 \section{Introduction}
@@ -56,13 +57,15 @@ oracle that stops at the first correct answer when their thresholds are chosen w
 whether the thinking after the answer stabilises is still causally used, which we test by changing a number in the
 trace before and after that point. Section~\ref{sec:results} answers the three questions in turn.
 
-We record answer trajectories for 6{,}360 thinking traces of three small Qwen3 models on
-GSM8K, MATH-500 and AIME, and release them with the code; Fig.~\ref{fig:mech} illustrates the method on one real
-trace. We find that correct-then-wrong traces fall from 5.7\% at
-0.6B to 1.7\% at 4B, while the share of redundant thinking grows to 75\%. In a held-out evaluation, training-free
-stopping rules recover almost none of the oracle's savings at equal accuracy, and we analyse why. Finally, a
-controlled corruption test shows that answers lock in at the point where they stabilise and that a single wrong number
-in the trace does not propagate.
+We record answer trajectories for 8{,}480 thinking traces of three small Qwen3 models and of
+DeepSeek-R1-Distill-Qwen-1.5B on GSM8K, MATH-500 and AIME, and release them with the code; Fig.~\ref{fig:mech}
+illustrates the method on one real trace. We find that correct-then-wrong traces fall from 5.7\% at 0.6B to 1.7\% at
+4B, while the share of redundant thinking grows to 75\%. In a held-out evaluation, training-free stopping rules recover
+almost none of the oracle's savings at equal accuracy on Qwen3, and a learned detector of answer stabilisation only
+modestly more; we analyse why. On R1-Distill the same rules recover about half, so how much label-free stopping can save
+depends on the model, and thresholds tuned on one model do not carry over to the other. Finally, a controlled corruption
+test shows that answers lock in at the point where they stabilise and that, in Qwen3, a single wrong number in the
+trace does not propagate.
 
 \section{Related Work}
 \label{sec:related}
@@ -141,11 +144,15 @@ cross-validation as the rules, so the comparison is like for like.
 \section{Experimental Setup}
 \label{sec:setup}
 We use Qwen3-0.6B, 1.7B and 4B \cite{qwen3} in thinking mode (bf16) and sample two traces per problem with the
-recommended temperature 0.6, top-$p$ 0.95 and top-$k$ 20. The data are 500 problems sampled from the GSM8K test
+recommended temperature 0.6, top-$p$ 0.95 and top-$k$ 20. As a second training recipe we run
+DeepSeek-R1-Distill-Qwen-1.5B \cite{deepseekr1} (R1-D 1.5B in tables), which is Qwen2.5-Math-1.5B fine-tuned on reasoning traces of
+DeepSeek-R1 rather than trained with Qwen3's multi-stage reinforcement learning, with the same settings. The data are 500 problems sampled from the GSM8K test
 set \cite{gsm8k} (seed 0), MATH-500 \cite{math,lightman2024verify} and the 60 AIME 2024/2025 problems. Answers are
 compared after normalisation and with \texttt{math-verify} 0.8.0. All experiments ran on a single NVIDIA A40 GPU (48\,GB) with vLLM 0.11.0
-\cite{vllm}, about 9 GPU-hours in total.\footnote{Model revisions on the Hugging Face Hub: Qwen3-0.6B \texttt{c1899de},
-Qwen3-1.7B \texttt{70d244c}, Qwen3-4B \texttt{1cfa9a7}.} Each trace may use up to 8{,}192 thinking tokens; 11--16\% of traces reach this cap (79\% on AIME for 1.7B).
+\cite{vllm}, about 10 GPU-hours in total.\footnote{Model revisions on the Hugging Face Hub: Qwen3-0.6B \texttt{c1899de},
+Qwen3-1.7B \texttt{70d244c}, Qwen3-4B \texttt{1cfa9a7}, DeepSeek-R1-Distill-Qwen-1.5B \texttt{ad9f0ae}.} Each trace may
+use up to 8{,}192 thinking tokens; 11--16\% of traces reach this cap (79\% on AIME for Qwen3-1.7B). Unless stated
+otherwise, results below refer to the three Qwen3 models; Section~\ref{sec:r1} reports the second model.
 
 \section{Results}
 \label{sec:results}
@@ -239,15 +246,6 @@ the best rule (3.8\%, 3.0\% and 8.9\% against 2.1\%, 0.0\% and 4.7\%), and at 2 
 most a seventh of the oracle's savings: knowing that the answer has stopped changing is easier than
 knowing that it is right, and the first is what a label-free detector can learn.
 
-\begin{table}[t]
-\centering
-\caption{Learned detector against the CV-selected rule (held-out tokens saved, \% / accuracy change, points)}
-\label{tab:det}
-\scriptsize
-\setlength{\tabcolsep}{3pt}
-\input{tables/detector.tex}
-\end{table}
-
 Thresholds also have to be set somewhere. Tuned on one model at the 2-point tolerance and applied unchanged to
 another, rules that track answer stability transfer reasonably: the consistency-plus-confidence rule chosen on 4B loses
 2.1 points on both 0.6B and 1.7B while saving 23\% and 17\% of their tokens, and the detector trained on 4B loses 1.4 and
@@ -270,6 +268,15 @@ family, pooled over datasets. The CV-selected rule is evaluated on held-out fold
 \scriptsize
 \setlength{\tabcolsep}{3pt}
 \input{tables/cv.tex}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Learned detector against the CV-selected rule (held-out tokens saved, \% / accuracy change, points)}
+\label{tab:det}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\input{tables/detector.tex}
 \end{table}
 
 \subsection{Commitment Test}
@@ -321,6 +328,26 @@ models does not change.
 \end{table}
 
 
+\subsection{A Second Model Family}
+\label{sec:r1}
+DeepSeek-R1-Distill-Qwen-1.5B (last rows of Tables~\ref{tab:outcomes}--\ref{tab:interval}) behaves like a small Qwen3
+on the first question. It is 81.5\% accurate, flips in 5.0\% of traces (95\% CI 4.1--6.1), close to Qwen3-0.6B, spends
+66\% of its thinking after the first correct probe, and the oracle would save 51\% of its tokens. Its flips again start
+from a less confident and earlier correct answer (AUC 0.68 and 0.72).
+
+Stopping is different. Cross-validated rules save 27.8\% of R1-Distill's tokens within 0.5 points of full accuracy
+and 35.6\% at 2 points, about half of the oracle's savings, against 0--5\% for Qwen3. The reason is the reliability of
+early agreement. One rule (four agreeing answers with confidence at least 0.7) fires before the end on 54\% of
+R1-Distill traces and on 62--84\% of Qwen3 traces, but when it fires on R1-Distill its answer is already the final one
+93\% of the time, against 81--89\% for Qwen3. Qwen3 more often settles provisionally on an answer it later revises. The
+learned detector does not help here (19.1\% saved at 0.5 points), as the simple rule already captures the signal.
+Thresholds do not carry over between the two models: the rule selected on R1-Distill at 0.5 points costs the Qwen3
+models 5.5--7.4 points, and rules selected on Qwen3 are safe on R1-Distill but save only 4--7\% of its tokens.
+In the commitment test its answer is again fixed once it stabilises (1.2\% of clean continuations after that
+point change it, against 25.8\% before), but a corrupted number matters more than for Qwen3: the paired effect is
+$+6.2$ points (95\% CI 2.2 to 10.4), although accuracy after corruption is only 0.8 points lower and more of its
+continuations needed a forced answer (13--33\%).
+
 \section{Discussion and Limitations}
 \label{sec:limits}
 \subsection{Why the Stopping Rules Fall Short of the Oracle}
@@ -331,8 +358,9 @@ the trace confirming it. In one trace the model even verifies the gold value (``
 savings\dots'') and concludes that the answer is \$350, the total after her income. Such answers are neither stable
 (consistency rules do not fire on them) nor confident (Table~\ref{tab:pred}), so a rule that waits for stability or
 confidence stops on the model's \emph{final} reading, not the correct one. Conversely, on hard problems early answers
-can be consistent and wrong. The oracle--rule gap is therefore unlikely to close by tuning: the signals we use cannot see what
-makes the oracle's answer right.
+can be consistent and wrong. For Qwen3 the oracle--rule gap is therefore unlikely to close by tuning or by learning
+from the same signals: the detector of Table~\ref{tab:det} predicts stabilisation well (AUC 0.87) and still saves
+little, because the signals cannot see what makes the oracle's answer right.
 
 \subsection{What Can Be Saved}
 Stabilisation suggests a different target. Since the final answer is fixed at 37--56\% of
@@ -340,7 +368,9 @@ the trace and never moves afterwards, a rule only has to detect that the \emph{m
 changing, not that it is correct. Our consistency rules approximate this, but they must also guard against early
 consistent guesses, which costs most of the savings on MATH-500. On easy problems (GSM8K) the same rules save 14--23\% of tokens for a
 loss of about 1 point, and 28--47\% for about 2 points, so a deployment that knows the problem is easy, or that routes by an estimate
-of difficulty, can stop early with little risk. Scale shifts the target further: flips matter mainly at 0.6B, where
+of difficulty, can stop early with little risk. The model matters as much as the problem: R1-Distill's early
+agreement is trustworthy and the same rules save 28\% of its tokens at equal accuracy, so a stopping rule has to be
+validated, and its thresholds tuned, on the model it will serve. Scale shifts the target further: flips matter mainly at 0.6B, where
 one in fourteen ever-correct traces ends wrong, while at 4B they are rare and three quarters of the thinking is
 redundant. Methods for small models should therefore aim at cost more than at accuracy.
 
@@ -353,20 +383,22 @@ therefore use the model's own answer at the end. A forced probe can also output 
 equal the gold answer (as in the example above), so our flip rates are upper bounds on genuine reversals of a
 committed answer, and the oracle is optimistic.
 
-Our study covers one model family, one sampling setting, two samples per problem, mathematics only, and a probe every
-$\sim$128 tokens (finer probing would only move the oracle earlier). AIME results rest on 60 problems and are mostly
-truncated at 8{,}192 tokens, so we report them but do not draw conclusions from them. Thresholds are tuned per model;
-we did not test transfer across models or datasets. The commitment test changes one number; other corruptions
+Our study covers two training recipes but only one architecture lineage (R1-Distill is also built on a Qwen base
+model), one sampling setting, two samples per problem and mathematics only. AIME results rest on 60 problems and are mostly truncated at 8{,}192 tokens, so we
+report them but do not draw conclusions from them. Transfer of thresholds between models was tested, but not across
+datasets. The commitment test changes one number; other corruptions
 (deleting a step, inserting a wrong claim) may give different dependence, and its bootstrap treats cut pairs as
 independent although several come from the same trace.
 
 \section{Conclusion}
 Forcing an answer every $\sim$128 thinking tokens shows how three small Qwen3 models use their thinking. Abandoning a
 correct answer is a real but small effect that shrinks with scale, whereas thinking past a settled answer is common and
-grows with scale. Training-free stopping rules recover little of an oracle's savings, because the first correct
-answer is often fleeting and unconfident. Since the model's own answer is fixed once it stabilises, future work could
-detect stabilisation directly, for example with a lightweight probe that predicts whether the answer will change, and
-test whether such detectors transfer across model sizes and tasks.
+grows with scale. On Qwen3, training-free stopping rules and a learned stabilisation detector recover little of an
+oracle's savings, because the first correct answer is often fleeting and unconfident and early agreement is
+unreliable; on R1-Distill, whose early agreement is reliable, the same rules recover about half. How much label-free
+stopping can save is thus a property of the model, to be measured before deployment. Future work could add signals
+from hidden states to the detector and test whether a stabilisation detector can be calibrated for a new model with
+few labelled problems.
 
 \section*{Reproducibility and AI Use}
 All code, the exact commands, per-probe outputs of every trace, the commitment-test rows and the analysis are

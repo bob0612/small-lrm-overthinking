@@ -1,0 +1,17 @@
+{
+ "model": "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B",
+ "revision": "ad9f0ae0864d7fbcd1cd905e3c6c5b069cc8b562",
+ "datasets": [
+  "gsm8k",
+  "math500",
+  "aime"
+ ],
+ "limit": 500,
+ "n": 2,
+ "max_think": 8192,
+ "every": 128,
+ "seed": 0,
+ "out": "results/r1-distill-1.5b",
+ "resolved_revision": "ad9f0ae0864d7fbcd1cd905e3c6c5b069cc8b562",
+ "vllm_version": "0.11.0"
+}
