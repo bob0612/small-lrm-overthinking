@@ -1,0 +1,94 @@
+"""Check every headline number in the report against a summary.json produced by src.analysis.
+
+Usage:  python -m src.verify results/summary/summary.json
+Prints one line per claim (paper value, recomputed value) and exits with status 1 if any claim does not match
+after rounding to the precision the paper prints.
+"""
+from __future__ import annotations
+
+import json
+import sys
+
+M = ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"]
+
+
+def pct(x):
+    return 100 * x
+
+
+def saved(d, tok):
+    return 100 * (1 - tok / d["tokens_end"])
+
+
+# (section, description, function of the per-model summary -> value, paper values for 0.6B/1.7B/4B, decimals)
+CLAIMS = [
+    ("Tab. I", "accuracy of full thinking (%)", lambda s: pct(s["all"]["acc_end"]), [71.6, 86.4, 92.0], 1),
+    ("Tab. I", "oracle accuracy (%)", lambda s: pct(s["all"]["acc_oracle"]), [77.3, 89.0, 93.7], 1),
+    ("Tab. I", "never-correct traces (%)", lambda s: pct(s["all"]["categories"]["never"] / s["all"]["n_traces"]),
+     [22.7, 11.0, 6.3], 1),
+    ("Tab. I", "mean thinking tokens", lambda s: s["all"]["tokens_end"], [3009, 3190, 3138], 0),
+    ("V-A", "flip rate (%)", lambda s: pct(s["all"]["flip_rate"]), [5.7, 2.6, 1.7], 1),
+    ("V-A", "flip rate CI low (%)", lambda s: pct(s["all"]["flip_rate_ci"][0]), [4.7, 1.9, 1.1], 1),
+    ("V-A", "flip rate CI high (%)", lambda s: pct(s["all"]["flip_rate_ci"][1]), [6.8, 3.4, 2.4], 1),
+    ("V-A", "flips among ever-correct traces (%)", lambda s: pct(s["all"]["flip_share_of_ever_correct"]),
+     [7.4, 2.9, 1.8], 1),
+    ("V-A", "thinking after first correct probe (%)",
+     lambda s: pct(s["all"]["mean_wasted_fraction_after_first_correct"]), [57, 70, 75], 0),
+    ("V-A", "oracle token saving (%)", lambda s: saved(s["all"], s["all"]["tokens_oracle"]), [36, 54, 62], 0),
+    ("V-A", "forced-answer accuracy at half the trace (%)", lambda s: pct(s["all"]["trajectory"][10]),
+     [42, 73, 81], 0),
+    ("V-A", "MATH-500 level-5 flip rate (%)", lambda s: pct(s["math500-L5"]["flip_rate"]), [11.6, 2.2, 2.6], 1),
+    ("V-A", "GSM8K flip rate (%)", lambda s: pct(s["gsm8k"]["flip_rate"]), [4.3, 2.9, 1.9], 1),
+    ("V-A", "mean answer confidence of flips at first correct", lambda s:
+     s["all"]["flip_predictors"]["conf_at_first_correct"]["mean_flip"], [0.45, 0.59, 0.62], 2),
+    ("Tab. II", "AUC, answer confidence (oriented)", lambda s:
+     1 - s["all"]["flip_predictors"]["conf_at_first_correct"]["auc_flip_vs_kept"], [0.75, 0.64, 0.58], 2),
+    ("Tab. II", "AUC, relative position (oriented)", lambda s:
+     1 - s["all"]["flip_predictors"]["relative_position"]["auc_flip_vs_kept"], [0.71, 0.64, 0.63], 2),
+    ("Tab. III", "CV rule saving at 0.5 pp (%)", lambda s: saved(s["all"], s["all"]["cv"]["tokens"]),
+     [2.1, 0.0, 4.7], 1),
+    ("Tab. III", "CV rule accuracy at 0.5 pp (%)", lambda s: pct(s["all"]["cv"]["acc"]), [71.3, 86.4, 91.6], 1),
+    ("Tab. III", "CV rule saving at 2 pp (%)",
+     lambda s: saved(s["all"], s["all"]["cv_by_tolerance"]["0.02"]["tokens"]), [27.5, 11.7, 21.8], 1),
+    ("Tab. III", "CV rule accuracy at 2 pp (%)", lambda s: pct(s["all"]["cv_by_tolerance"]["0.02"]["acc"]),
+     [69.9, 84.8, 90.2], 1),
+    ("V-B", "GSM8K CV saving at 0.5 pp (%)", lambda s: saved(s["gsm8k"], s["gsm8k"]["cv"]["tokens"]),
+     [17, 14, 23], 0),
+    ("V-B", "GSM8K CV saving at 2 pp (%)",
+     lambda s: saved(s["gsm8k"], s["gsm8k"]["cv_by_tolerance"]["0.02"]["tokens"]), [28, 31, 47], 0),
+    ("V-C", "answer changed after stabilisation, clean (%)",
+     lambda s: pct(s["intervene"]["after_stabilization"]["clean"]["changed"]), [6.8, 2.5, 0.6], 1),
+    ("V-C", "answer changed before stabilisation, clean (%)",
+     lambda s: pct(s["intervene"]["before_stabilization"]["clean"]["changed"]), [28.3, 15.8, 8.8], 1),
+    ("V-C", "mean stabilisation point (% of trace)", lambda s: pct(s["all"]["mean_stabilization_fraction"]),
+     [56, 43, 37], 0),
+    ("V-C", "paired effect, corrupt minus clean (pp)", lambda s: pct(s["intervene"]["paired_effect"]["effect"]),
+     [-0.5, 4.2, 0.0], 1),
+    ("V-C", "paired effect CI low (pp)", lambda s: pct(s["intervene"]["paired_effect"]["ci"][0]),
+     [-4.3, 0.7, -2.8], 1),
+    ("V-C", "paired effect CI high (pp)", lambda s: pct(s["intervene"]["paired_effect"]["ci"][1]),
+     [3.8, 8.0, 2.8], 1),
+    ("V-C", "accuracy drop after corruption (pp)", lambda s: pct(s["intervene"]["all"]["accuracy_drop"]),
+     [3.1, 0.3, 0.8], 1),
+    ("VI-C", "probe noise at end of thinking (%)", lambda s: pct(s["all"]["probe_noise_at_end"]), [4.2, 1.1, 0.5], 1),
+]
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else "results/summary/summary.json"
+    S = json.load(open(path))
+    bad = 0
+    print(f"{'where':8} {'claim':50} {'model':11} {'paper':>8} {'recomputed':>11}")
+    for where, desc, fn, paper, dec in CLAIMS:
+        for m, want in zip(M, paper):
+            got = round(fn(S[m]), dec) + 0.0
+            ok = abs(got - want) < 10 ** (-dec) / 2 + 1e-9
+            bad += not ok
+            print(f"{where:8} {desc:50} {m:11} {want:8.{dec}f} {got:11.{dec}f}  {'ok' if ok else 'MISMATCH'}")
+    n = len(CLAIMS) * len(M)
+    print(f"\n{n - bad}/{n} claims match the report.")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

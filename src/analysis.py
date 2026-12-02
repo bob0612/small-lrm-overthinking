@@ -320,6 +320,22 @@ def summarize_intervene(path: str) -> dict:
         out["before_stabilization"] = block(lambda r: not r["after_stab"])
         out["after_stabilization"] = block(lambda r: r["after_stab"])
     out["by_category"] = {c: block(lambda r, c=c: r["category"] == c) for c in sorted({r["category"] for r in rows})}
+    out["all"] = block(lambda r: True)
+    n_correct = {c: sum(r["answer"] is not None and GRADE(r["answer"], r["gold"]) for r in rows if r["cond"] == c)
+                 for c in ("clean", "corrupt")}
+    out["all"]["accuracy_drop"] = round((n_correct["clean"] - n_correct["corrupt"]) / max(out["all"]["clean"]["n"], 1), 6)
+    out["all"]["forced_range"] = [min(b[c]["forced"] for b in out["by_position"].values() for c in ("clean", "corrupt")),
+                                  max(b[c]["forced"] for b in out["by_position"].values() for c in ("clean", "corrupt"))]
+    # Paired corrupt-minus-clean effect with a bootstrap over (trace, cut position) pairs.
+    pairs = {}
+    for r in rows:
+        pairs.setdefault((r["id"], r["pos"]), {})[r["cond"]] = r
+    P = [(changed(v["clean"]), changed(v["corrupt"])) for v in pairs.values() if len(v) == 2]
+    if P:
+        eff = lambda Q: sum(b - a for a, b in Q) / len(Q)
+        rng = random.Random(0)
+        bs = sorted(eff([rng.choice(P) for _ in P]) for _ in range(2000))
+        out["paired_effect"] = dict(n_pairs=len(P), effect=round(eff(P), 4), ci=[round(bs[50], 4), round(bs[1950], 4)])
     return out
 
 

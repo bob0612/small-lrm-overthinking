@@ -18,7 +18,7 @@ models abandon a correct answer, whether stopping rules that use no gold answer 
 of an ideal stop, and whether the thinking after the answer settles still matters. We force an answer every
 $\sim$128 thinking tokens in 6{,}360 traces on GSM8K, MATH-500 and AIME 2024/25. Correct-then-wrong traces fall from
 5.7\% at 0.6B to 1.7\% at 4B, while the share of thinking spent after the first correct answer rises from 57\% to
-75\%. Stopping at the first correct answer would be up to 5.7 points more accurate and 36--63\% cheaper, yet
+75\%. Stopping at the first correct answer would be up to 5.7 points more accurate and 36--62\% cheaper, yet
 cross-validated consistency and confidence rules save only 0--5\% of tokens at equal accuracy. Once the answer
 stabilises it no longer changes, and a corrupted number in the trace is absorbed rather than propagated. Code and data:
 \repo.
@@ -171,7 +171,7 @@ largely because most of our problems are easier and a weak model's errors are mo
 0.6B traces) rather than flips.
 
 The waste is a different story. On traces that are ever correct, 57\%, 70\% and 75\% of the thinking comes after the
-first correct probe, and the oracle would use 36\%, 54\% and 63\% fewer tokens. Larger models reach the answer earlier
+first correct probe, and the oracle would use 36\%, 54\% and 62\% fewer tokens. Larger models reach the answer earlier
 (Fig.~\ref{fig:traj}: at half the trace 4B's forced answer is already 81\% accurate, 0.6B's only 42\%) but do not stop
 earlier: all three spend about 3{,}000--3{,}200 tokens on average. Overthinking at this scale is therefore mostly
 \emph{wasted}, and increasingly so with size, while \emph{harmful} overthinking is concentrated in the smallest model.
@@ -208,7 +208,7 @@ classes only for 4B (AUC 0.64), and the number of distinct earlier answers is un
 Fig.~\ref{fig:pareto} plots each rule family's accuracy--token frontier against full thinking and the oracle, and
 Table~\ref{tab:cv} gives the held-out accuracy and token saving (relative to full thinking) when thresholds are
 tuned by grouped cross-validation at accuracy tolerances of 0.5 and 2 points. The oracle sits far above
-every frontier: it is both more accurate than full thinking and 36--63\% cheaper. No rule matches full thinking
+every frontier: it is both more accurate than full thinking and 36--62\% cheaper. No rule matches full thinking
 accuracy within 0.5 points at any meaningful saving: even in-sample, every rule that saves tokens loses more than half a
 point on the pooled data, and under cross-validation the selected rule saves 2.1\%, 0.0\% and 4.7\% of tokens. Allowing a
 2-point loss, cross-validation selects a 4{,}096-token budget for 0.6B (27.5\% saved, $-1.7$ points) and

@@ -46,9 +46,9 @@ def corrupt_last_number(text: str, rng: random.Random, window: int = 400) -> str
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True, help="run dir with traces.jsonl and config.json")
-    ap.add_argument("--per-category", type=int, default=60, help="traces sampled per outcome category")
+    ap.add_argument("--per-category", type=int, default=50, help="traces sampled per outcome category")
     ap.add_argument("--positions", nargs="+", type=float, default=[0.25, 0.5, 0.75, 0.9])
-    ap.add_argument("--max-new", type=int, default=6144, help="cap on new tokens; each job gets 1.5x the tokens the original trace still had, plus 512")
+    ap.add_argument("--max-new", type=int, default=6144, help="cap on new tokens; each job gets twice the thinking tokens the original trace still had, plus its answer length, plus 512")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
     cfg = json.load(open(os.path.join(a.run, "config.json")))
