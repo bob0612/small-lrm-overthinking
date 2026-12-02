@@ -128,6 +128,16 @@ the cut ($x\to x+d$ with $d\in\{\pm1,\pm2,\pm3\}$, or $x\to 2x$, chosen at rando
 since sampling alone changes answers. The causal dependence at a position is the difference between how often the
 final answer changes under corruption and under clean resampling.
 
+\subsection{A Learned Stabilisation Detector}
+The rules above use one signal each. As a stronger label-free baseline we also learn when to stop. At every probe we
+compute ten features from the probes seen so far: $\log t_j$, $c_j$ and its logit, the mean confidence of the last
+three probes, whether $a_j$ equals $a_{j-1}$, the length of the current run of equal answers in probes and in tokens,
+the number of distinct answers and of answer changes so far, and hesitation words per 1{,}000 tokens. The target is
+whether $a_j$ is already the final answer and stays so to the end, which needs no gold answer to compute on training
+traces. An L2-regularised logistic regression predicts it, and the detector stops at the first probe whose predicted
+probability reaches a threshold $\theta$. Weights and $\theta$ are fitted on the training folds of the same grouped
+cross-validation as the rules, so the comparison is like for like.
+
 \section{Experimental Setup}
 \label{sec:setup}
 We use Qwen3-0.6B, 1.7B and 4B \cite{qwen3} in thinking mode (bf16) and sample two traces per problem with the
@@ -221,6 +231,30 @@ small model is often confidently wrong early in the trace. Consistency rules fai
 of a hard problem can agree with each other and still be wrong, which is exactly the failure mode reported for larger
 models on AIME and GPQA \cite{liu2025convergence}.
 
+The learned detector (Table~\ref{tab:det}) separates probes whose answer is already final from the rest with
+out-of-fold AUC 0.86--0.87 for all three models. At the strict 0.5-point tolerance it roughly doubles the savings of
+the best rule (3.8\%, 3.0\% and 8.9\% against 2.1\%, 0.0\% and 4.7\%), and at 2 points it beats the rules for 1.7B and
+4B (16.5\% and 23.7\% saved against 11.7\% and 21.8\%, with an equal or smaller accuracy loss). For 0.6B the fixed
+4{,}096-token budget remains better at 2 points. Even so, within 0.5 points of full accuracy the detector recovers at
+most a seventh of the oracle's savings: knowing that the answer has stopped changing is easier than
+knowing that it is right, and the first is what a label-free detector can learn.
+
+\begin{table}[t]
+\centering
+\caption{Learned detector against the CV-selected rule (held-out tokens saved, \% / accuracy change, points)}
+\label{tab:det}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\input{tables/detector.tex}
+\end{table}
+
+Thresholds also have to be set somewhere. Tuned on one model at the 2-point tolerance and applied unchanged to
+another, rules that track answer stability transfer reasonably: the consistency-plus-confidence rule chosen on 4B loses
+2.1 points on both 0.6B and 1.7B while saving 23\% and 17\% of their tokens, and the detector trained on 4B loses 1.4 and
+1.6 points while saving 21\% and 20\%. Fixed budgets do not transfer: the 4{,}096-token budget chosen on 0.6B costs 1.7B
+and 4B 3.5 and 3.2 points, beyond the tolerance it was chosen for, because the right budget depends on how long a model
+thinks, not on when its answer settles.
+
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/pareto.pdf}
@@ -268,6 +302,23 @@ wrong number rather than propagate it. Unlike the
 14B--26B models of Scalena et al.\ \cite{scalena2026commitment}, our models are therefore not \emph{insensitive} to the
 trace only after a commitment point: a single corrupted number is absorbed everywhere, while the answer itself is
 locked in at stabilisation.
+
+\subsection{Robustness to the Probe Interval}
+Probing every 128 tokens is a design choice. Keeping only every second or fourth probe (Table~\ref{tab:interval})
+lowers the measured flip rate (5.7\% to 3.8\% for 0.6B at 512 tokens), because some correct answers last less than
+one coarse interval, and the oracle saves less (36\%, 54\% and 62\% at 128 tokens; 28\%, 46\% and 53\% at 512). The
+selected rules save about as much at every interval (23--27\%, 12--16\% and 21--24\% at 2 points), so the gap between
+the oracle and label-free stopping narrows with coarser probing but remains large, and the ordering of the three
+models does not change.
+
+\begin{table}[t]
+\centering
+\caption{Sensitivity to the probe interval (\%)}
+\label{tab:interval}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\input{tables/interval.tex}
+\end{table}
 
 
 \section{Discussion and Limitations}

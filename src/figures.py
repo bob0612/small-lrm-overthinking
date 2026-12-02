@@ -19,8 +19,8 @@ plt.rcParams.update({"font.family": "serif", "font.serif": ["STIXGeneral", "Time
                      "mathtext.fontset": "stix", "font.size": 8, "axes.labelsize": 8, "legend.fontsize": 7,
                      "xtick.labelsize": 7, "ytick.labelsize": 7, "pdf.fonttype": 42})
 
-COLORS = {"qwen3-0.6b": "#4C72B0", "qwen3-1.7b": "#DD8452", "qwen3-4b": "#55A868"}
-LABEL = {"qwen3-0.6b": "Qwen3-0.6B", "qwen3-1.7b": "Qwen3-1.7B", "qwen3-4b": "Qwen3-4B"}
+COLORS = {"qwen3-0.6b": "#4C72B0", "qwen3-1.7b": "#DD8452", "qwen3-4b": "#55A868", "r1-distill-1.5b": "#8172B3"}
+LABEL = {"qwen3-0.6b": "Qwen3-0.6B", "qwen3-1.7b": "Qwen3-1.7B", "qwen3-4b": "Qwen3-4B", "r1-distill-1.5b": "R1-Distill-1.5B"}
 RULE_NAME = {"fixed": "Fixed budget", "consistency": "Consistency", "confidence": "Confidence", "cons+conf": "Consistency + confidence"}
 RULE_MARK = {"fixed": "s", "consistency": "o", "confidence": "^", "cons+conf": "D"}
 

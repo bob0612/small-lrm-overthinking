@@ -8,7 +8,7 @@ import argparse
 import json
 import os
 
-LABEL = {"qwen3-0.6b": "0.6B", "qwen3-1.7b": "1.7B", "qwen3-4b": "4B"}
+LABEL = {"qwen3-0.6b": "0.6B", "qwen3-1.7b": "1.7B", "qwen3-4b": "4B", "r1-distill-1.5b": "R1-D 1.5B"}
 DS = [("gsm8k", "GSM8K"), ("math500", "MATH-500"), ("aime", "AIME"), ("all", "All")]
 
 
@@ -103,6 +103,38 @@ def table_commitment(S):
     return "\n".join(rows)
 
 
+def table_detector(E):
+    """Learned stabilisation detector vs the CV-selected rule, both under grouped 5-fold CV."""
+    D = E["detector"]["per_model"]
+    rows = [r"\begin{tabular}{lrrrrr}", r"\toprule",
+            r" & & \multicolumn{2}{c}{$\le$0.5\,pp} & \multicolumn{2}{c}{$\le$2\,pp} \\",
+            r"Model & AUC & Rules & Detector & Rules & Detector \\", r"\midrule"]
+    for m, d in D.items():
+        cells = []
+        for tol in ("0.005", "0.02"):
+            x = d[tol]
+            cells += [f"{pct(x['rule_saved'])} / {signed(100 * x['rule_delta_acc'])}",
+                      f"{pct(x['det_saved'])} / {signed(100 * x['det_delta_acc'])}"]
+        rows.append(f"{LABEL.get(m, m)} & {d['probe_auc']:.2f} & " + " & ".join(cells) + r" \\")
+    rows += [r"\bottomrule", r"\end{tabular}"]
+    return "\n".join(rows)
+
+
+def table_interval(E):
+    """Oracle and CV-rule results when probing every 128, 256 or 512 tokens."""
+    I = E["interval"]
+    rows = [r"\begin{tabular}{lrrrrr}", r"\toprule",
+            r"Model & Every & Oracle acc. & Oracle saved & Flip & CV saved ($\le$2\,pp) \\", r"\midrule"]
+    for m, d in I.items():
+        for i, (k, x) in enumerate(d.items()):
+            rows.append(f"{LABEL.get(m, m) if i == 0 else ''} & {k} & {pct(x['acc_oracle'])} & {pct(x['oracle_saved'])} & "
+                        f"{pct(x['flip_rate'])} & {pct(x['cv_saved_0.02'])} \\\\")
+        rows.append(r"\midrule")
+    rows[-1] = r"\bottomrule"
+    rows.append(r"\end{tabular}")
+    return "\n".join(rows)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("summary")
@@ -114,6 +146,12 @@ def main():
                      ("commitment", table_commitment)]:
         with open(os.path.join(a.out, f"{name}.tex"), "w") as f:
             f.write(fn(S) + "\n")
+    ep = os.path.join(os.path.dirname(a.summary), "extra.json")
+    if os.path.exists(ep):
+        E = json.load(open(ep))
+        for name, fn in [("detector", table_detector), ("interval", table_interval)]:
+            with open(os.path.join(a.out, f"{name}.tex"), "w") as f:
+                f.write(fn(E) + "\n")
     print("tables written to", a.out)
 
 

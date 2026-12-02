@@ -7,6 +7,7 @@ after rounding to the precision the paper prints.
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 M = ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"]
@@ -74,6 +75,34 @@ CLAIMS = [
 ]
 
 
+# Claims from results/summary/extra.json (src.extra): same layout, function of (extra, model).
+EXTRA_CLAIMS = [
+    ("Tab. V", "detector probe-level AUC", lambda E, m: E["detector"]["per_model"][m]["probe_auc"], [0.87, 0.86, 0.87], 2),
+    ("Tab. V", "detector saving at 0.5 pp (%)", lambda E, m: pct(E["detector"]["per_model"][m]["0.005"]["det_saved"]),
+     [3.8, 3.0, 8.9], 1),
+    ("Tab. V", "detector saving at 2 pp (%)", lambda E, m: pct(E["detector"]["per_model"][m]["0.02"]["det_saved"]),
+     [17.9, 16.5, 23.7], 1),
+    ("Tab. V", "detector accuracy change at 2 pp (pp)",
+     lambda E, m: pct(E["detector"]["per_model"][m]["0.02"]["det_delta_acc"]), [-1.6, -1.6, -1.0], 1),
+    ("V-B", "rule tuned on 4B, accuracy change (pp)",
+     lambda E, m: pct(E["transfer"]["0.02"][f"qwen3-4b->{m}"]["delta_acc"]), [-2.1, -2.1, -1.8], 1),
+    ("V-B", "rule tuned on 4B, saving (%)", lambda E, m: pct(E["transfer"]["0.02"][f"qwen3-4b->{m}"]["saved"]),
+     [23, 17, 23], 0),
+    ("V-B", "detector trained on 4B, accuracy change (pp)",
+     lambda E, m: pct(E["detector"]["transfer"]["0.02"][f"qwen3-4b->{m}"]["delta_acc"]), [-1.4, -1.6, -1.0], 1),
+    ("V-B", "detector trained on 4B, saving (%)",
+     lambda E, m: pct(E["detector"]["transfer"]["0.02"][f"qwen3-4b->{m}"]["saved"]), [21, 20, 24], 0),
+    ("V-B", "budget tuned on 0.6B, accuracy change (pp)",
+     lambda E, m: pct(E["transfer"]["0.02"][f"qwen3-0.6b->{m}"]["delta_acc"]), [-1.7, -3.5, -3.2], 1),
+    ("Tab. VI", "flip rate, probe every 512 tokens (%)", lambda E, m: pct(E["interval"][m]["512"]["flip_rate"]),
+     [3.8, 2.1, 1.1], 1),
+    ("Tab. VI", "oracle saving, probe every 512 tokens (%)",
+     lambda E, m: pct(E["interval"][m]["512"]["oracle_saved"]), [28, 46, 53], 0),
+    ("Tab. VI", "CV saving at 2 pp, every 512 tokens (%)",
+     lambda E, m: pct(E["interval"][m]["512"]["cv_saved_0.02"]), [25.2, 16.3, 24.0], 1),
+]
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "results/summary/summary.json"
     S = json.load(open(path))
@@ -86,6 +115,16 @@ def main():
             bad += not ok
             print(f"{where:8} {desc:50} {m:11} {want:8.{dec}f} {got:11.{dec}f}  {'ok' if ok else 'MISMATCH'}")
     n = len(CLAIMS) * len(M)
+    ep = os.path.join(os.path.dirname(path), "extra.json")
+    if os.path.exists(ep):
+        E = json.load(open(ep))
+        for where, desc, fn, paper, dec in EXTRA_CLAIMS:
+            for m, want in zip(M, paper):
+                got = round(fn(E, m), dec) + 0.0
+                ok = abs(got - want) < 10 ** (-dec) / 2 + 1e-9
+                bad += not ok
+                n += 1
+                print(f"{where:8} {desc:50} {m:11} {want:8.{dec}f} {got:11.{dec}f}  {'ok' if ok else 'MISMATCH'}")
     print(f"\n{n - bad}/{n} claims match the report.")
     sys.exit(1 if bad else 0)
 
