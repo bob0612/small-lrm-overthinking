@@ -70,7 +70,7 @@ def test_reports(tmp_path):
     _s.argv = ["x", str(out / "summary.json"), "--out", str(tmp_path / "tab")]
     tables.main()
     assert "Flip" in open(tmp_path / "tab" / "outcomes.tex").read()
-    assert "stabil" in open(tmp_path / "tab" / "commitment.tex").read()
+    assert "after stab." in open(tmp_path / "tab" / "commitment.tex").read()
     _s.argv = ["x", str(out / "summary.json"), "--out", str(tmp_path / "fig")]
     figures.main()
     assert (tmp_path / "fig" / "pareto.pdf").exists()
