@@ -1,6 +1,7 @@
 \documentclass[conference]{IEEEtran}
 \usepackage{graphicx,booktabs,amsmath,amssymb,url,xcolor,multirow}
 \usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Thinking Past the Answer at Small Scale: Correct-then-Wrong Reasoning and Label-Free Stopping in 0.6B--4B Reasoning Models},pdfauthor={Xuanzhi Liu}}
 \renewcommand{\UrlBreaks}{\do\/\do-}
 \newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 \newcommand{\repo}{\url{https://github.com/bob0612/small-lrm-overthinking}}
@@ -19,8 +20,8 @@ at the first correct answer, and whether the thinking after the answer settles s
 fall from 5.7\% at 0.6B to 1.7\% at 4B, while the share of thinking spent after the first correct answer rises from 57\%
 to 75\%. An oracle stop would save 36--62\% of tokens, yet on Qwen3 cross-validated rules save at most 5\% at equal
 accuracy and a learned stabilisation detector at most 9\%. On R1-Distill the same rules save 28\%, and thresholds tuned
-on one model fail on the other. Once the answer stabilises it no longer changes, and in Qwen3 a corrupted number in the
-trace is absorbed rather than propagated. Code and data: \repo.
+on one model do not transfer to the other. Once the answer stabilises it rarely changes, and in Qwen3 a single corrupted
+number in the trace is mostly absorbed rather than propagated. Code and data: \repo.
 \end{abstract}
 
 \section{Introduction}
@@ -42,8 +43,8 @@ stopping at the first correct prefix would raise Qwen3's AIME2025 accuracy from 
 accuracy peak along the trajectory, averaged over six models \cite{guan2026pareto}. Both papers leave open the practical
 question: a stopping policy that does not know the gold answer.
 
-These studies, and most early-exit methods \cite{liu2025convergence,zhang2025know,scalena2026commitment}, use models
-of 4B--70B parameters. Smaller reasoning models are the natural choice where compute is scarce, and there every generated token costs
+Most of this work, including early-exit methods \cite{liu2025convergence,zhang2025know} and the commitment analysis
+of \cite{scalena2026commitment}, evaluates models of 7B parameters or more. Smaller reasoning models are the natural choice where compute is scarce, and there every generated token costs
 latency. Their behaviour may also differ: they are weaker, so fewer traces ever reach a correct answer, and their extra
 thinking may be less reliable. To our knowledge, whether overthinking at this scale is mostly \emph{wasted} or mostly
 \emph{harmful} has not been measured.
@@ -64,28 +65,32 @@ almost none of the oracle's savings at equal accuracy on Qwen3, and a learned de
 modestly more; we analyse why. On R1-Distill the same rules recover about half, so how much label-free stopping can save
 depends on the model, and thresholds tuned on one model do not carry over to the other. Finally, a controlled corruption
 test shows that answers lock in at the point where they stabilise and that, in Qwen3, a single wrong number in the
-trace does not propagate.
+trace rarely propagates.
 
 \section{Related Work}
 \label{sec:related}
 Surveys of efficient reasoning group methods by whether they change the model, the output or the prompt
 \cite{sui2025stop}. Budget forcing caps or extends thinking by editing the trace
-\cite{muennighoff2025s1}. Guan et al.\ build offline Pareto frontiers of termination methods for six models and show
-that dynamic early exit needs only 14.2\% of the budget to match full-thinking accuracy, while public online methods
-stay below their frontiers \cite{guan2026pareto}. Caldarella et al.\ separate verbose from harmful overthinking and note
-that practical policies without ground truth remain open \cite{caldarella2026thinking}.
+\cite{muennighoff2025s1}. Guan et al.\ build oracle Pareto frontiers of termination methods for six models of 4B--32B; on these idealised
+frontiers dynamic early exit matches full-thinking accuracy with a budget cap of 14.2\%, while the published methods
+they evaluate lie below the frontiers \cite{guan2026pareto}. Caldarella et al.\ separate verbose from harmful
+overthinking; their oracle stop needs the ground truth, which they note makes it not deployable
+\cite{caldarella2026thinking}.
 
-Several stopping signals have been proposed. Liu and Wang stop when intermediate answers converge and cut 40\% of tokens on NQ, but
-report that convergence is not correctness on GPQA and AIME \cite{liu2025convergence}. Hidden-state probes predict
+Several stopping signals have been proposed. Liu and Wang stop when intermediate answers converge, cutting more than 40\% of tokens on
+NQ, but note that convergence does not guarantee correctness on harder tasks such as GPQA and AIME
+\cite{liu2025convergence}. Hidden-state probes predict
 correctness with ROC-AUC above 0.7 and enable 24\% savings at equal accuracy \cite{zhang2025know}; a probe on Qwen3-8B
-predicts the final outcome from the first few tokens \cite{david2025temporal}. These probes need training data and
-access to activations; our rules need neither.
+predicts the final outcome from the first few tokens \cite{david2025temporal}. These probes need labelled training data and
+access to activations. Our rules need neither, and our learned detector is trained on probe outputs without gold
+answers or activations.
 
 A separate line of work asks whether the answer depends on the reasoning at all. Lanham et al.\ test this by editing chains of thought and checking whether the answer follows
-\cite{lanham2023faithfulness}. Scalena et al.\ find a commitment boundary after which corrupting numbers leaves the
-answer unchanged in 95\% of runs, in 14B--26B models with greedy decoding \cite{scalena2026commitment}. Monitorability
-of reasoning is now treated as a safety property \cite{korbak2025monitorability}. We repeat the corruption test at
-0.6B--4B with sampling and a clean-resampling control.
+\cite{lanham2023faithfulness}. Scalena et al.\ find a commitment boundary in reasoning traces: in gpt-oss-20b, corrupting 20\% of the
+numbers after it leaves the answer unchanged in 95\% of runs, against 61\% before it \cite{scalena2026commitment}. Monitorability
+of reasoning is now treated as a safety property \cite{korbak2025monitorability}. We run a smaller version of
+this test at 0.6B--4B: we change a single number, sample the continuation, and compare with clean resampling from the
+same cut.
 
 \section{Method}
 \label{sec:method}
@@ -131,12 +136,6 @@ with the fewest tokens whose accuracy is within a tolerance of full thinking on 
 tokens on the held-out fold. We use two tolerances: 0.5 points, which asks for no measurable loss, and 2 points. This matches deployment, where a rule is tuned on some labelled problems and applied to new
 ones.
 
-\subsection{Commitment Test}
-For a sample of kept, flip and late traces (never-correct traces have no answer to commit to) we cut the thinking at 25/50/75/90\% of its length, change the last number in
-the cut ($x\to x+d$ with $d\in\{\pm1,\pm2,\pm3\}$, or $x\to 2x$, chosen at random), and sample a continuation. A clean continuation from the same cut is the control,
-since sampling alone changes answers. The causal dependence at a position is the difference between how often the
-final answer changes under corruption and under clean resampling.
-
 \subsection{A Learned Stabilisation Detector}
 The rules above use one signal each. As a stronger label-free baseline we also learn when to stop. At every probe we
 compute ten features from the probes seen so far: $\log t_j$, $c_j$ and its logit, the mean confidence of the last
@@ -147,12 +146,19 @@ traces. An L2-regularised logistic regression predicts it, and the detector stop
 probability reaches a threshold $\theta$. Weights and $\theta$ are fitted on the training folds of the same grouped
 cross-validation as the rules, so the comparison is like for like.
 
+\subsection{Commitment Test}
+For a sample of kept, flip and late traces (never-correct traces have no answer to commit to) we cut the thinking at 25/50/75/90\% of its length, change the last number in
+the cut ($x\to x+d$ with $d\in\{\pm1,\pm2,\pm3\}$, or $x\to 2x$, chosen at random), and sample a continuation. A clean continuation from the same cut is the control,
+since sampling alone changes answers. The causal dependence at a position is the difference between how often the
+final answer changes under corruption and under clean resampling.
+
 \section{Experimental Setup}
 \label{sec:setup}
 We use Qwen3-0.6B, 1.7B and 4B \cite{qwen3} in thinking mode (bf16) and sample two traces per problem with the
 recommended temperature 0.6, top-$p$ 0.95 and top-$k$ 20. As a second training recipe we run
-DeepSeek-R1-Distill-Qwen-1.5B \cite{deepseekr1} which is Qwen2.5-Math-1.5B fine-tuned on reasoning traces of
-DeepSeek-R1 rather than trained with Qwen3's multi-stage reinforcement learning, with the same settings. The data are 500 problems sampled from the GSM8K test
+DeepSeek-R1-Distill-Qwen-1.5B \cite{deepseekr1} with the same settings. Both are distilled from larger reasoning
+models, but differently: the small Qwen3 models are trained to match the output distributions of larger Qwen3 models
+\cite{qwen3}, while R1-Distill is Qwen2.5-Math-1.5B fine-tuned on reasoning traces written by DeepSeek-R1. The data are 500 problems sampled from the GSM8K test
 set \cite{gsm8k} (seed 0), MATH-500 \cite{math,lightman2024verify} and the 60 AIME 2024/2025 problems. Answers are
 compared after normalisation and with \texttt{math-verify} 0.8.0. All experiments ran on a single NVIDIA A40 GPU (48\,GB) with vLLM 0.11.0
 \cite{vllm}, about 10 GPU-hours in total.\footnote{Model revisions on the Hugging Face Hub: Qwen3-0.6B \texttt{c1899de},
@@ -229,7 +235,7 @@ classes only for 4B (AUC 0.64), and the number of distinct earlier answers is un
 
 \subsection{Label-Free Stopping Rules}
 Fig.~\ref{fig:pareto} plots each rule family's accuracy--token frontier against full thinking and the oracle, and
-Table~\ref{tab:cv} gives the held-out accuracy and token saving (relative to full thinking) when thresholds are
+Table~\ref{tab:cv} gives the held-out accuracy and token saving (relative to full thinking, both in percent) when thresholds are
 tuned by grouped cross-validation at accuracy tolerances of 0.5 and 2 points. The oracle sits far above
 every frontier: it is both more accurate than full thinking and 36--62\% cheaper. No rule matches full thinking
 accuracy within 0.5 points at any meaningful saving: even in-sample, every rule that saves tokens loses more than half a
@@ -244,8 +250,8 @@ small model is often confidently wrong early in the trace. Consistency rules fai
 of a hard problem can agree with each other and still be wrong, which is exactly the failure mode reported for larger
 models on AIME and GPQA \cite{liu2025convergence}.
 
-Table~\ref{tab:det} compares the learned detector with the rules, reporting for each the held-out share of tokens
-saved (\%) and the change in accuracy (points). The detector separates probes whose answer is already final from the rest with
+Table~\ref{tab:det} compares the learned detector with the rules, reporting for each the held-out change in accuracy
+(points) and share of tokens saved (\%). The detector separates probes whose answer is already final from the rest with
 out-of-fold AUC 0.86--0.87 for all three models. At the strict 0.5-point tolerance it roughly doubles the savings of
 the best rule (3.8\%, 3.0\% and 8.9\% against 2.1\%, 0.0\% and 4.7\%), and at 2 points it beats the rules for 1.7B and
 4B (16.5\% and 23.7\% saved against 11.7\% and 21.8\%, with an equal or smaller accuracy loss). For 0.6B the fixed
@@ -288,7 +294,8 @@ family, pooled over datasets. The CV-selected rule is evaluated on held-out fold
 \end{table}
 
 \subsection{Commitment Test}
-For each model we took up to 50 kept, flip and late traces (sample 0, not truncated; 65--109 traces), cut each at
+For each model we took up to 50 traces from each of the kept, flip and late categories (sample 0, not truncated;
+65--109 traces in total), cut each at
 25/50/75/90\% of its thinking, and continued sampling from the clean cut and from the cut with its last number changed.
 A continuation that ran out of tokens before boxing an answer was given the same forced probe
 as the trajectories (1--27\% of rows, more often for corrupted cuts). We count the final answer as \emph{changed} when it
@@ -306,17 +313,18 @@ answer.
 \end{table}
 
 Two results stand out. First, once the probed answer has reached its final value, resampling the rest of the thinking
-almost never changes it: 6.8\%, 2.5\% and 0.6\% of continuations for 0.6B, 1.7B and 4B, against 28.3\%, 15.8\% and
+rarely changes it: 6.8\%, 2.5\% and 0.6\% of continuations for 0.6B, 1.7B and 4B, against 28.3\%, 15.8\% and
 8.8\% for cuts before that point. The answer is effectively fixed at the stabilisation point, which comes on average at
 56\%, 43\% and 37\% of the trace, so the remaining 44--63\% of thinking is spent re-checking an answer it will not
 change. Second, changing a number in the trace has little effect beyond resampling. The paired difference in change rate
-(corrupt minus clean, the Effect column of Table~\ref{tab:commit}, with a bootstrap 95\% CI over cut pairs) is $-0.5$ points ($-4.3$ to 3.8) for 0.6B, $+4.2$ (0.7 to 8.0)
+(corrupt minus clean, the Effect column of the ``all cuts'' rows of Table~\ref{tab:commit}, with a bootstrap
+95\% CI over cut pairs) is $-0.5$ points ($-4.3$ to 3.8) for 0.6B, $+4.2$ (0.7 to 8.0)
 for 1.7B and 0.0 ($-2.8$ to 2.8) for 4B; only 1.7B shows a small but significant effect. Pooled accuracy after
 corruption is 3.1, 0.3 and 0.8 points below the clean continuation. The models mostly recompute or ignore a single
-wrong number rather than propagate it. Unlike the
-14B--26B models of Scalena et al.\ \cite{scalena2026commitment}, the Qwen3 models are therefore not \emph{insensitive} to the
-trace only after a commitment point: a single corrupted number is absorbed everywhere, while the answer itself is
-locked in at stabilisation.
+wrong number rather than propagate it, before as well as after stabilisation, while the answer itself is locked in at
+stabilisation. This differs from the commitment boundary of Scalena et al.\ \cite{scalena2026commitment}, where
+corruption mattered much more before the boundary than after it; their test, however, changes 20--50\% of the numbers
+in a 20B model, so a single changed number is a weaker intervention.
 
 \subsection{Robustness to the Probe Interval}
 Probing every 128 tokens is a design choice. Keeping only every second or fourth probe (Table~\ref{tab:interval})
@@ -336,7 +344,7 @@ models does not change.
 \end{table}
 
 
-\subsection{A Second Model Family}
+\subsection{A Second Training Recipe}
 \label{sec:r1}
 DeepSeek-R1-Distill-Qwen-1.5B (last rows of Tables~\ref{tab:outcomes}--\ref{tab:interval}) behaves like a small Qwen3
 on the first question. It is 81.5\% accurate, flips in 5.0\% of traces (95\% CI 4.1--6.1), close to Qwen3-0.6B, spends
@@ -349,9 +357,11 @@ early agreement. One rule (four agreeing answers with confidence at least 0.7) f
 R1-Distill traces and on 62--84\% of Qwen3 traces, but when it fires on R1-Distill its answer is already the final one
 93\% of the time, against 81--89\% for Qwen3. Qwen3 more often settles provisionally on an answer it later revises. The
 learned detector does not help here (19.1\% saved at 0.5 points), as the simple rule already captures the signal.
-Thresholds do not carry over between the two models: the rule selected on R1-Distill at 0.5 points costs the Qwen3
-models 5.5--7.4 points, and rules selected on Qwen3 are safe on R1-Distill but save only 4--7\% of its tokens.
-In the commitment test its answer is again fixed once it stabilises (1.2\% of clean continuations after that
+Thresholds do not carry over between the two models. At the 0.5-point tolerance, the rule selected on R1-Distill
+costs the Qwen3 models 5.5--7.4 points, while the selection on each Qwen3 model is full thinking and saves nothing on
+R1-Distill. At 2 points, the rules selected on Qwen3-1.7B and 4B save only 4--7\% of R1-Distill's tokens; the
+4{,}096-token budget selected on 0.6B saves 24\% at a cost of 1.2 points.
+In the commitment test its answer again rarely changes once it stabilises (1.2\% of clean continuations after that
 point change it, against 25.8\% before), but a corrupted number matters more than for Qwen3: the paired effect is
 $+6.2$ points (95\% CI 2.2 to 10.4), although accuracy after corruption is only 0.8 points lower and more of its
 continuations needed a forced answer (13--33\%).
@@ -367,15 +377,15 @@ savings\dots'') and concludes that the answer is \$350, the total after her inco
 (consistency rules do not fire on them) nor confident (Table~\ref{tab:pred}), so a rule that waits for stability or
 confidence stops on the model's \emph{final} reading, not the correct one. Conversely, on hard problems early answers
 can be consistent and wrong. For Qwen3 the oracle--rule gap is therefore unlikely to close by tuning or by learning
-from the same signals: the detector of Table~\ref{tab:det} predicts stabilisation well (AUC 0.87) and still saves
+from the same signals: the detector of Table~\ref{tab:det} predicts stabilisation well (AUC 0.86--0.87) and still saves
 little, because the signals cannot see what makes the oracle's answer right.
 
 \subsection{What Can Be Saved}
-Stabilisation suggests a different target. Since the final answer is fixed at 37--56\% of
-the trace and never moves afterwards, a rule only has to detect that the \emph{model's own} answer has stopped
+Stabilisation suggests a different target. Since the final answer is reached on average at
+37--56\% of the trace and rarely moves afterwards, a rule only has to detect that the \emph{model's own} answer has stopped
 changing, not that it is correct. Our consistency rules approximate this, but they must also guard against early
 consistent guesses, which costs most of the savings on MATH-500. On easy problems (GSM8K) the same rules save 14--23\% of tokens for a
-loss of about 1 point, and 28--47\% for about 2 points, so a deployment that knows the problem is easy, or that routes by an estimate
+loss of at most about 1 point, and 28--47\% for about 2 points, so a deployment that knows the problem is easy, or that routes by an estimate
 of difficulty, can stop early with little risk. The model matters as much as the problem: R1-Distill's early
 agreement is trustworthy and the same rules save 28\% of its tokens at equal accuracy, so a stopping rule has to be
 validated, and its thresholds tuned, on the model it will serve. Scale shifts the target further: flips matter mainly at 0.6B, where
@@ -386,7 +396,8 @@ redundant. Methods for small models should therefore aim at cost more than at ac
 \subsection{Limitations}
 A forced answer is what the model writes when made to stop,
 which is the right quantity for a stopping rule but can differ from what it would write after a natural stop. At the
-end of thinking, where both exist, they disagree on 4.2\%, 1.1\% and 0.5\% of traces for 0.6B, 1.7B and 4B (8.4\% on MATH-500 for 0.6B), mostly in format: a dropped sign or square root, or a different number from the forced reading. We
+end of thinking, where both exist, they disagree on 4.2\%, 1.1\% and 0.5\% of traces for 0.6B, 1.7B and 4B (8.4\% on MATH-500 for 0.6B), mostly in format (a dropped sign or square root) and otherwise because the forced probe reads off a different
+number. We
 therefore use the model's own answer at the end. A forced probe can also output an intermediate quantity that happens to
 equal the gold answer (as in the example above), so our flip rates are upper bounds on genuine reversals of a
 committed answer, and the oracle is optimistic.

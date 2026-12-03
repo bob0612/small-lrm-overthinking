@@ -51,8 +51,8 @@ def table_cv(S):
         full = r["tokens_end"]
         cv1, cv2 = r["cv"], r.get("cv_by_tolerance", {}).get("0.02", r["cv"])
         rows.append(f"{LABEL.get(m, m)} & {pct(r['acc_end'])} & {full:.0f} & {pct(r['acc_oracle'])} & "
-                    f"{pct(1 - r['tokens_oracle'] / full)}\\% & {pct(cv1['acc'])} / {pct(1 - cv1['tokens'] / full)}\\% & "
-                    f"{pct(cv2['acc'])} / {pct(1 - cv2['tokens'] / full)}\\% \\\\")
+                    f"{pct(1 - r['tokens_oracle'] / full)} & {pct(cv1['acc'])} / {pct(1 - cv1['tokens'] / full)} & "
+                    f"{pct(cv2['acc'])} / {pct(1 - cv2['tokens'] / full)} \\\\")
     rows += [r"\bottomrule", r"\end{tabular}"]
     return "\n".join(rows)
 
@@ -90,10 +90,11 @@ def table_commitment(S):
         if not iv:
             continue
         pos = list(iv["by_position"].items())
-        pos = [pos[0], pos[-1]] if len(pos) > 2 else pos  # earliest and latest cut; all cuts are in summary.json
-        blocks = [(f"cut at {float(p):.0%}".replace("%", r"\%"), d) for p, d in pos]
+        blocks = [(f"{float(p):.0%}".replace("%", r"\%"), d) for p, d in pos]
         if "before_stabilization" in iv:
-            blocks += [("before stabil.", iv["before_stabilization"]), ("after stabil.", iv["after_stabilization"])]
+            blocks += [("before stab.", iv["before_stabilization"]), ("after stab.", iv["after_stabilization"])]
+        if "all" in iv and "paired_effect" in iv:
+            blocks.append(("all cuts", dict(iv["all"], effect=iv["paired_effect"]["effect"])))
         for i, (name, d) in enumerate(blocks):
             rows.append(f"{LABEL.get(m, m) if i == 0 else ''} & {name} & {d['corrupt']['n']} & "
                         f"{pct(d['clean']['changed'])} & {pct(d['corrupt']['changed'])} & {signed(100 * d['effect'])} \\\\")
@@ -113,8 +114,8 @@ def table_detector(E):
         cells = []
         for tol in ("0.005", "0.02"):
             x = d[tol]
-            cells += [f"{pct(x['rule_saved'])} / {signed(100 * x['rule_delta_acc'])}",
-                      f"{pct(x['det_saved'])} / {signed(100 * x['det_delta_acc'])}"]
+            cells += [f"{signed(100 * x['rule_delta_acc'])} / {pct(x['rule_saved'])}",
+                      f"{signed(100 * x['det_delta_acc'])} / {pct(x['det_saved'])}"]
         rows.append(f"{LABEL.get(m, m)} & {d['probe_auc']:.2f} & " + " & ".join(cells) + r" \\")
     rows += [r"\bottomrule", r"\end{tabular}"]
     return "\n".join(rows)
@@ -124,7 +125,7 @@ def table_interval(E):
     """Oracle and CV-rule results when probing every 128, 256 or 512 tokens."""
     I = E["interval"]
     rows = [r"\begin{tabular}{lrrrrr}", r"\toprule",
-            r"Model & Every & Oracle acc. & Oracle saved & Flip & CV saved ($\le$2\,pp) \\", r"\midrule"]
+            r"Model & Interval & Oracle acc. & Oracle saved & Flip & CV saved ($\le$2\,pp) \\", r"\midrule"]
     for m, d in I.items():
         for i, (k, x) in enumerate(d.items()):
             rows.append(f"{LABEL.get(m, m) if i == 0 else ''} & {k} & {pct(x['acc_oracle'])} & {pct(x['oracle_saved'])} & "

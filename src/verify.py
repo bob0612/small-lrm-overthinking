@@ -77,12 +77,12 @@ CLAIMS = [
 
 # Claims from results/summary/extra.json (src.extra): same layout, function of (extra, model).
 EXTRA_CLAIMS = [
-    ("Tab. V", "detector probe-level AUC", lambda E, m: E["detector"]["per_model"][m]["probe_auc"], [0.87, 0.86, 0.87], 2),
-    ("Tab. V", "detector saving at 0.5 pp (%)", lambda E, m: pct(E["detector"]["per_model"][m]["0.005"]["det_saved"]),
+    ("Tab. IV", "detector probe-level AUC", lambda E, m: E["detector"]["per_model"][m]["probe_auc"], [0.87, 0.86, 0.87], 2),
+    ("Tab. IV", "detector saving at 0.5 pp (%)", lambda E, m: pct(E["detector"]["per_model"][m]["0.005"]["det_saved"]),
      [3.8, 3.0, 8.9], 1),
-    ("Tab. V", "detector saving at 2 pp (%)", lambda E, m: pct(E["detector"]["per_model"][m]["0.02"]["det_saved"]),
+    ("Tab. IV", "detector saving at 2 pp (%)", lambda E, m: pct(E["detector"]["per_model"][m]["0.02"]["det_saved"]),
      [17.9, 16.5, 23.7], 1),
-    ("Tab. V", "detector accuracy change at 2 pp (pp)",
+    ("Tab. IV", "detector accuracy change at 2 pp (pp)",
      lambda E, m: pct(E["detector"]["per_model"][m]["0.02"]["det_delta_acc"]), [-1.6, -1.6, -1.0], 1),
     ("V-B", "rule tuned on 4B, accuracy change (pp)",
      lambda E, m: pct(E["transfer"]["0.02"][f"qwen3-4b->{m}"]["delta_acc"]), [-2.1, -2.1, -1.8], 1),
@@ -104,7 +104,7 @@ EXTRA_CLAIMS = [
 
 
 R1 = "r1-distill-1.5b"
-# Claims about the second model family: (where, description, function of (summary, extra), paper value, decimals)
+# Claims about the second training recipe (R1-Distill): (where, description, function of (summary, extra), paper value, decimals)
 R1_CLAIMS = [
     ("V-E", "R1-Distill accuracy (%)", lambda S, E: pct(S[R1]["all"]["acc_end"]), 81.5, 1),
     ("V-E", "R1-Distill flip rate (%)", lambda S, E: pct(S[R1]["all"]["flip_rate"]), 5.0, 1),
@@ -140,6 +140,12 @@ R1_CLAIMS = [
      lambda S, E: pct(min(E["transfer"]["0.02"][f"{m}->{R1}"]["saved"] for m in M[1:])), 4, 0),
     ("V-E", "Qwen3-tuned rules (1.7B/4B) on R1, max saving (%)",
      lambda S, E: pct(max(E["transfer"]["0.02"][f"{m}->{R1}"]["saved"] for m in M[1:])), 7, 0),
+    ("V-E", "Qwen3-tuned rules on R1 at 0.5 pp, max saving (%)",
+     lambda S, E: pct(max(E["transfer"]["0.005"][f"{m}->{R1}"]["saved"] for m in M)), 0, 0),
+    ("V-E", "0.6B-tuned budget on R1 at 2 pp, saving (%)",
+     lambda S, E: pct(E["transfer"]["0.02"][f"qwen3-0.6b->{R1}"]["saved"]), 24, 0),
+    ("V-E", "0.6B-tuned budget on R1 at 2 pp, accuracy change (pp)",
+     lambda S, E: pct(E["transfer"]["0.02"][f"qwen3-0.6b->{R1}"]["delta_acc"]), -1.2, 1),
     ("V-E", "R1-Distill changed after stabilisation, clean (%)",
      lambda S, E: pct(S[R1]["intervene"]["after_stabilization"]["clean"]["changed"]), 1.2, 1),
     ("V-E", "R1-Distill changed before stabilisation, clean (%)",
