@@ -93,9 +93,16 @@ of reasoning is now treated as a safety property \cite{korbak2025monitorability}
 \subsection{Answer Trajectories}
 For a problem $x$ we sample one thinking trace $z = (z_1,\dots,z_L)$ ending at the \texttt{</think>} token (or at the
 cap of 8{,}192 tokens). We choose probe points $t_1<\dots<t_m=L$ roughly every 128 tokens, moved back to the nearest
-line end so that a probe never splits a sentence. At each $t_j$ we feed
-$x \,\|\, z_{1:t_j} \,\|$ \texttt{</think>}\,\texttt{The final answer is \$\textbackslash boxed\{} and decode greedily
-until the box closes. This gives an answer $a_j$ with tokens $a_{j,1},\dots,a_{j,n}$, its probability $c_j=\prod_{k=1}^{n} p(a_{j,k}\mid x, z_{1:t_j}, a_{j,<k})$ under greedy decoding, and the number of
+line end so that a probe never splits a sentence. At each $t_j$ we append a fixed
+suffix $s$ to the prefix and feed $x \,\|\, z_{1:t_j} \,\|\, s$, where
+\begin{center}
+$s=$ \texttt{</think> The final answer is \$\textbackslash boxed\{}
+\end{center}
+closes the thinking and opens a boxed answer. We then decode greedily until the box closes. This gives an answer $a_j$ with tokens $a_{j,1},\dots,a_{j,n}$, its probability under greedy decoding
+\begin{equation}
+c_j=\prod_{k=1}^{n} p\bigl(a_{j,k}\mid x, z_{1:t_j}, s, a_{j,<k}\bigr),
+\end{equation}
+and the number of
 hesitation words (``wait'', ``hmm'', \dots) so far. With prefix caching \cite{vllm} each probe only costs the new
 tokens. The sequence $(a_j, c_j)_{j=1}^m$ is the \emph{answer trajectory}. At the model's own stopping point we use the
 answer it actually writes after \texttt{</think>} as $a_m$, not the forced probe: forcing a box immediately after
