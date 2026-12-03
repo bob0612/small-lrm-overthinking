@@ -8,7 +8,7 @@ import argparse
 import json
 import os
 
-LABEL = {"qwen3-0.6b": "0.6B", "qwen3-1.7b": "1.7B", "qwen3-4b": "4B", "r1-distill-1.5b": "R1-D 1.5B"}
+LABEL = {"qwen3-0.6b": "0.6B", "qwen3-1.7b": "1.7B", "qwen3-4b": "4B", "r1-distill-1.5b": "R1-Distill"}
 DS = [("gsm8k", "GSM8K"), ("math500", "MATH-500"), ("aime", "AIME"), ("all", "All")]
 
 

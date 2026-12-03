@@ -153,8 +153,8 @@ def fig_mechanism(trace, path):
         axa.text(c, 5.05, lab, ha="center", va="bottom", fontsize=7)
         axa.add_patch(FancyArrowPatch((c, 3.8), (c, 2.75), arrowstyle="-|>", mutation_scale=7, lw=0.8, color=grey))
     axa.add_patch(FancyBboxPatch((1.95, 1.65), 7.6, 1.0, fc="white", ec=grey, **box))
-    axa.text(5.75, 2.32, r"prefix $z_{1:t_j}$ + forced suffix:", ha="center", va="center", fontsize=6.5)
-    axa.text(5.75, 1.92, r"</think> The final answer is $\backslash$boxed{", ha="center", va="center", fontsize=6.2,
+    axa.text(5.75, 2.32, r"prefix $x\,\|\,z_{1:t_j}$ + suffix $s$:", ha="center", va="center", fontsize=6.5)
+    axa.text(5.75, 1.92, r"</think> The final answer is \$$\backslash$boxed{", ha="center", va="center", fontsize=6.2,
              family="monospace")
     axa.add_patch(FancyArrowPatch((5.75, 1.6), (5.75, 1.0), arrowstyle="-|>", mutation_scale=7, lw=0.8, color=grey))
     axa.text(5.75, 0.6, r"greedy answer $a_j$ and its probability $c_j$ at every $t_j$", ha="center", va="center",
