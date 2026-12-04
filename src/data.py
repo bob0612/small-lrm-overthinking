@@ -41,15 +41,17 @@ def _aime():
     for i, r in enumerate(ds):
         out.append(dict(id=f"aime24-{i}", dataset="aime", problem=r["problem"], answer=str(r["answer"]), level=6))
     # AIME 2025: try a few public mirrors (same 30 problems).
+    errors = []
     for name, split, qk in [("math-ai/aime25", "test", "problem"), ("yentinglin/aime_2025", "train", "problem")]:
         try:
             ds = load_dataset(name, split=split)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e.__class__.__name__}: {e}")
             continue
         for i, r in enumerate(ds):
             out.append(dict(id=f"aime25-{i}", dataset="aime", problem=r[qk], answer=str(r["answer"]), level=6))
-        break
-    return out
+        return out
+    raise RuntimeError("could not load AIME 2025 from any mirror:\n" + "\n".join(errors))
 
 
 LOADERS = {"gsm8k": _gsm8k, "math500": _math500, "aime": _aime}

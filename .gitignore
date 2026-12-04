@@ -10,3 +10,5 @@ report/*.blg
 report/*.fls
 report/*.fdb_latexmk
 report/*.out
+.venv/
+results-smoke/

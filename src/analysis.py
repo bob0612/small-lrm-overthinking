@@ -15,12 +15,56 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.grade import Grader  # noqa: E402
+import numpy as np  # noqa: E402
+
+from src.grade import Grader, normalize  # noqa: E402
 
 GRADE = Grader()
 
 
 # ---------------------------------------------------------------- loading
+# Tokens a probe adds on top of the thinking: the suffix (newline, </think>, blank line, "The final answer is
+# $\\boxed{" = 11 tokens for the Qwen tokenizers) plus the decoded answer and its closing brace. The answer is
+# counted as one token per character, an upper bound for these tokenizers (digits are single tokens); a probe
+# that never closed its box used the full 40-token decode budget.
+PROBE_SUFFIX_TOKENS = 11
+PROBE_MAX_NEW = 40
+
+
+def probe_cost(p: dict) -> int:
+    return PROBE_SUFFIX_TOKENS + (len(p["ans"]) + 1 if p["ans"] is not None else PROBE_MAX_NEW)
+
+
+_EQ: dict = {}
+
+
+def equivalent(a: str, b: str) -> bool:
+    """Two answers name the same value (normalised string match, else math-verify)."""
+    k = (a, b)
+    if k not in _EQ:
+        _EQ[k] = GRADE(a, b)
+    return _EQ[k]
+
+
+def assign_classes(r: dict) -> None:
+    """Label every probe with an answer class: probes whose answers are equivalent share a class (-1: no answer).
+    Rules and the detector compare classes, so '0.5' and '\\frac{1}{2}' count as the same answer."""
+    reps: list[tuple[str, str]] = []
+    for p in r["probes"]:
+        a = p["ans"]
+        if a is None:
+            p["cls"] = -1
+            continue
+        n = normalize(a)
+        for i, (rn, ra) in enumerate(reps):
+            if n == rn or equivalent(a, ra):
+                p["cls"] = i
+                break
+        else:
+            reps.append((n, a))
+            p["cls"] = len(reps) - 1
+
+
 def load_traces(run_dir: str) -> list[dict]:
     out = []
     path = os.path.join(run_dir, "traces.jsonl")
@@ -32,15 +76,24 @@ def load_traces(run_dir: str) -> list[dict]:
             for p in r["probes"]:
                 p["ok"] = GRADE(p["ans"], r["gold"])
                 p["conf"] = math.exp(p["logp"]) if p["ans"] is not None else 0.0
-            r["natural_ok"] = GRADE(r["natural_answer"], r["gold"]) if r["natural_answer"] else r["probes"][-1]["ok"]
+                p["cost"] = probe_cost(p)
+            has_nat = r["natural_answer"] is not None
+            r["natural_ok"] = GRADE(r["natural_answer"], r["gold"]) if has_nat else r["probes"][-1]["ok"]
+            # The generation budget (8,192 tokens) covers thinking and answer. A trace that closes its thinking
+            # but runs out of budget before boxing an answer has no natural answer; it keeps the forced probe at
+            # the end of thinking as its final answer and is flagged here.
+            r["answer_cut"] = (not r["truncated"]) and not has_nat
             # The forced probe at the end of thinking is a noisy reading of the model's answer (small
             # models sometimes drop a sign or a root when forced to box at once). When the model wrote
             # its own boxed answer after </think>, that answer is what full thinking returns, so it
             # replaces the last probe. We keep the forced one to measure probe noise.
             last = r["probes"][-1]
             r["end_probe_ok"] = last["ok"]
-            if r["natural_answer"] is not None and not r["truncated"]:
+            r["end_probe_ans"] = last["ans"]
+            if has_nat and not r["truncated"]:
                 last["ans"], last["ok"] = r["natural_answer"], r["natural_ok"]
+                last["cost"] = probe_cost(last)
+            assign_classes(r)
             out.append(r)
     return out
 
@@ -73,8 +126,8 @@ def rule_cons(k, tmin=0):
     def f(ps, j):
         if j + 1 < k or ps[j]["t"] < tmin:
             return False
-        a = [ps[i]["ans"] for i in range(j - k + 1, j + 1)]
-        return a[0] is not None and all(x == a[0] for x in a)
+        c = ps[j]["cls"]
+        return c >= 0 and all(ps[i]["cls"] == c for i in range(j - k + 1, j))
 
     return ("consistency", {"k": k, "tmin": tmin}, f)
 
@@ -83,25 +136,40 @@ def rule_conf(tau, tmin=0):
     return ("confidence", {"tau": tau, "tmin": tmin}, lambda ps, j: ps[j]["t"] >= tmin and ps[j]["conf"] >= tau)
 
 
-def rule_cons_conf(k, tau):
-    c = rule_cons(k)[2]
-    return ("cons+conf", {"k": k, "tau": tau}, lambda ps, j: c(ps, j) and ps[j]["conf"] >= tau)
+def rule_cons_conf(k, tau, tmin=0):
+    c = rule_cons(k, tmin)[2]
+    return ("cons+conf", {"k": k, "tau": tau, "tmin": tmin}, lambda ps, j: ps[j]["conf"] >= tau and c(ps, j))
 
 
 def all_rules():
     rules = [rule_fixed(B) for B in (256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144)]
-    rules += [rule_cons(k, tmin) for k in (2, 3, 4, 5, 6, 8, 10) for tmin in (0, 256, 512, 1024)]
-    rules += [rule_conf(t) for t in (0.5, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99)]
-    rules += [rule_cons_conf(k, t) for k in (2, 3, 4) for t in (0.7, 0.9, 0.95)]
+    rules += [rule_cons(k, tmin) for k in (2, 3, 4, 5, 6, 8, 10, 12) for tmin in (0, 256, 512, 1024)]
+    rules += [rule_conf(t, tmin) for t in (0.5, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99) for tmin in (0, 512, 1024)]
+    rules += [rule_cons_conf(k, t, tmin) for k in (2, 3, 4, 5, 6, 8, 10, 12) for t in (0.5, 0.7, 0.8, 0.9, 0.95, 0.98)
+              for tmin in (0, 512, 1024)]
     return rules
 
 
-def apply_rule(r: dict, rule) -> tuple[bool, int]:
+def stop_index(r: dict, rule) -> int:
     ps = r["probes"]
     for j in range(len(ps)):
         if rule[2](ps, j):
-            return ps[j]["ok"], ps[j]["t"]
-    return ps[-1]["ok"], ps[-1]["t"]
+            return j
+    return len(ps) - 1
+
+
+def outcome(r: dict, j: int) -> tuple[bool, int, int]:
+    """(correct, thinking tokens, thinking + probe tokens) when stopping at probe j. Stopping at the last probe means
+    thinking ran to its natural end: the probes before it were still paid for, the last one is not needed."""
+    ps = r["probes"]
+    j = min(j, len(ps) - 1)
+    probes = sum(p["cost"] for p in ps[: j + 1]) if j < len(ps) - 1 else sum(p["cost"] for p in ps[:-1])
+    return ps[j]["ok"], ps[j]["t"], ps[j]["t"] + probes
+
+
+def apply_rule(r: dict, rule) -> tuple[bool, int]:
+    ok, t, _ = outcome(r, stop_index(r, rule))
+    return ok, t
 
 
 def evaluate(traces, rule):
@@ -122,33 +190,67 @@ def baseline(traces):
 
 
 # ---------------------------------------------------------------- cross-validated selection
-def cv_select(traces, rules, folds=5, tol=0.005, seed=0):
-    """For each fold, pick on the other folds the rule with the fewest tokens whose accuracy
-    is within `tol` of full thinking; report its accuracy and tokens on the held-out fold.
-    Folds are grouped by problem id so samples of one problem never straddle folds."""
+class RuleMatrix:
+    """Outcome of every rule on every trace, computed once: correct (R x N), thinking tokens, thinking + probe tokens."""
+
+    def __init__(self, traces, rules):
+        self.traces, self.rules = traces, rules
+        R, N = len(rules), len(traces)
+        self.ok, self.tok, self.net = np.zeros((R, N)), np.zeros((R, N)), np.zeros((R, N))
+        for i, ru in enumerate(rules):
+            for n, r in enumerate(traces):
+                self.ok[i, n], self.tok[i, n], self.net[i, n] = outcome(r, stop_index(r, ru))
+        self.base_ok = np.array([r["probes"][-1]["ok"] for r in traces], float)
+        self.base_tok = np.array([r["probes"][-1]["t"] for r in traces], float)
+
+
+def folds_of(traces, folds=5, seed=0):
+    """Grouped folds: both samples of a problem share a fold. Problem ids are the same for every model, so a model's
+    fold k holds the same problems as any other model's fold k."""
     ids = sorted({r["id"] for r in traces})
     random.Random(seed).shuffle(ids)
     fold_of = {pid: i % folds for i, pid in enumerate(ids)}
-    picks, acc_sum, tok_sum, n = [], 0.0, 0.0, 0
+    return np.array([fold_of[r["id"]] for r in traces])
+
+
+def pick(M: RuleMatrix, mask, tol):
+    """Index of the rule with the fewest thinking tokens on `mask` whose accuracy is within tol of full thinking."""
+    base = M.base_ok[mask].mean()
+    acc = M.ok[:, mask].mean(1)
+    tok = M.tok[:, mask].mean(1)
+    ok = np.where(acc >= base - tol - 1e-12)[0]
+    return int(ok[np.argmin(tok[ok])]) if len(ok) else None
+
+
+def cv_select(traces, rules, folds=5, tol=0.005, seed=0, M=None, sel=None, target=None):
+    """For each fold, pick on the other folds the rule with the fewest tokens whose accuracy is within `tol` of full
+    thinking, and report its accuracy and tokens on the held-out fold (thinking tokens, and thinking plus probe tokens;
+    a fold where no rule qualifies runs full thinking without probes). `sel` restricts the evaluation to a subset of
+    traces. With `target` (another RuleMatrix on the same problems), rules are picked on this model's training folds
+    and evaluated on the target model's held-out fold."""
+    M = M or RuleMatrix(traces, rules)
+    T = target or M
+    fs, ft = folds_of(M.traces, folds, seed), folds_of(T.traces, folds, seed)
+    if target is None and sel is not None:
+        ms = mt = np.asarray(sel, bool)
+    else:
+        ms, mt = np.ones(len(M.traces), bool), np.ones(len(T.traces), bool)
+    picks, acc, tok, net, n = [], 0.0, 0.0, 0.0, 0
     for k in range(folds):
-        tr = [r for r in traces if fold_of[r["id"]] != k]
-        te = [r for r in traces if fold_of[r["id"]] == k]
-        if not te:
+        tr = (fs != k) & ms
+        te = (ft == k) & mt
+        if not te.any():
             continue
-        base_acc, _ = baseline(tr)
-        ev = [evaluate(tr, ru) for ru in rules]
-        ok = [(t, i) for i, (a, t) in enumerate(ev) if a >= base_acc - tol]
-        if ok:
-            ru = rules[min(ok)[1]]
-            a, t = evaluate(te, ru)
-            picks.append(f"{ru[0]}{ru[1]}")
-        else:
-            a, t = baseline(te)
+        i = pick(M, tr, tol)
+        if i is None:
+            a, t, c = T.base_ok[te].sum(), T.base_tok[te].sum(), T.base_tok[te].sum()
             picks.append("full")
-        acc_sum += a * len(te)
-        tok_sum += t * len(te)
-        n += len(te)
-    return dict(acc=acc_sum / n, tokens=tok_sum / n, picks=picks)
+        else:
+            a, t, c = T.ok[i, te].sum(), T.tok[i, te].sum(), T.net[i, te].sum()
+            ru = M.rules[i]
+            picks.append(f"{ru[0]}{ru[1]}")
+        acc, tok, net, n = acc + a, tok + t, net + c, n + te.sum()
+    return dict(acc=acc / n, tokens=tok / n, net_tokens=net / n, picks=picks)
 
 
 # ---------------------------------------------------------------- statistics
@@ -178,21 +280,22 @@ def auc(pos, neg):
 
 
 def flip_predictors(traces):
-    """Among traces that were correct at some point: which signals, available without the
-    gold answer at the first-correct probe, separate later flips from kept answers?"""
+    """Flip versus kept traces (late traces have no thinking after their first correct answer and are left out):
+    which signals, known at the first correct probe without the gold answer, separate the two? Nothing here uses
+    the length of the rest of the trace."""
     feats = defaultdict(lambda: ([], []))
     for r in traces:
         c = classify(r)
-        if c == "never":
+        if c not in ("flip", "kept"):
             continue
         ps = r["probes"]
         j = next(i for i, p in enumerate(ps) if p["ok"])
         f = {
             "conf_at_first_correct": ps[j]["conf"],
-            "relative_position": ps[j]["t"] / max(ps[-1]["t"], 1),
-            "distinct_answers_so_far": float(len({p["ans"] for p in ps[: j + 1]})),
+            "tokens_so_far": float(ps[j]["t"]),
+            "distinct_answers_so_far": float(len({p["cls"] for p in ps[: j + 1]})),
             "hesitations_per_1k_tokens_so_far": 1000 * ps[j]["n_hes"] / max(ps[j]["t"], 1),
-            "difficulty_level": r.get("level", 0),
+            "difficulty_level": r.get("level", 0),  # GSM8K 0, MATH-500 levels 1-5, AIME 6
         }
         for k, v in f.items():
             feats[k][0 if c == "flip" else 1].append(v)
@@ -220,8 +323,28 @@ def trajectory_curve(traces, bins=20):
     return [round(a / max(n, 1), 4) for a, n in acc]
 
 
+def stabilization_index(r: dict) -> int:
+    """First probe from which every probed answer equals the final one."""
+    ps = r["probes"]
+    j = len(ps) - 1
+    while j > 0 and ps[j - 1]["cls"] == ps[-1]["cls"]:
+        j -= 1
+    return j
+
+
+def stabilization_fraction(r: dict, unit: str = "t") -> float:
+    """Fraction of the thinking (in tokens, or in characters with unit='chars') before the answer stabilises."""
+    ps = r["probes"]
+    return ps[stabilization_index(r)][unit] / max(ps[-1][unit], 1)
+
+
 # ---------------------------------------------------------------- report
-def summarize(traces):
+def summarize(traces, M: RuleMatrix | None = None, sel=None):
+    """All per-model numbers for the traces selected by `sel` (a boolean mask over M.traces)."""
+    rules = all_rules()
+    M = M or RuleMatrix(traces, rules)
+    sel = np.ones(len(M.traces), bool) if sel is None else np.asarray(sel, bool)
+    traces = [r for r, s in zip(M.traces, sel) if s]
     cats = defaultdict(int)
     for r in traces:
         cats[classify(r)] += 1
@@ -229,15 +352,20 @@ def summarize(traces):
     ever = n - cats["never"]
     base = baseline(traces)
     orc = oracle(traces)
-    rules = all_rules()
-    curve = [dict(rule=ru[0], params=ru[1], acc=round(a, 4), tokens=round(t, 1))
-             for ru in rules for a, t in [evaluate(traces, ru)]]
-    wasted = [1 - (first_correct_t(r) / max(r["probes"][-1]["t"], 1)) for r in traces if classify(r) in ("kept", "late")]
+    curve = [dict(rule=ru[0], params=ru[1], acc=round(float(M.ok[i, sel].mean()), 4),
+                  tokens=round(float(M.tok[i, sel].mean()), 1), net_tokens=round(float(M.net[i, sel].mean()), 1))
+             for i, ru in enumerate(rules)]
+    wasted = [1 - (first_correct_t(r) / max(r["probes"][-1]["t"], 1)) for r in traces
+              if classify(r) in ("kept", "late", "flip")]
+    nat = [r for r in traces if r["natural_answer"] is not None and not r["truncated"]]
+    cv = {str(t): cv_select(None, rules, tol=t, M=M, sel=sel) for t in (0.005, 0.01, 0.02, 0.05)}
     return dict(
         n_traces=n, n_problems=len({r["id"] for r in traces}),
-        probe_noise_at_end=round(sum(r["end_probe_ok"] != r["natural_ok"] for r in traces
-                                     if r["natural_answer"] is not None and not r["truncated"]) /
-                                 max(sum(r["natural_answer"] is not None and not r["truncated"] for r in traces), 1), 4),
+        probe_noise_at_end=round(sum(r["end_probe_ok"] != r["natural_ok"] for r in nat) / max(len(nat), 1), 4),
+        answer_cut=sum(r["answer_cut"] for r in traces),
+        mean_probes=round(sum(len(r["probes"]) for r in traces) / n, 2),
+        probe_overhead=round(sum(sum(p["cost"] for p in r["probes"][:-1]) for r in traces)
+                             / max(sum(r["probes"][-1]["t"] for r in traces), 1), 4),
         acc_end=round(base[0], 4), acc_end_ci=[round(x, 4) for x in bootstrap_ci(traces, lambda s: baseline(s)[0])],
         acc_natural=round(sum(r["natural_ok"] for r in traces) / n, 4),
         tokens_end=round(base[1], 1), truncated=round(sum(r["truncated"] for r in traces) / n, 4),
@@ -248,8 +376,8 @@ def summarize(traces):
         flip_share_of_ever_correct=round(cats["flip"] / max(ever, 1), 4),
         mean_wasted_fraction_after_first_correct=round(sum(wasted) / max(len(wasted), 1), 4),
         rules=curve,
-        cv=cv_select(traces, rules),
-        cv_by_tolerance={str(t): cv_select(traces, rules, tol=t) for t in (0.01, 0.02, 0.05)},
+        cv=cv["0.005"],
+        cv_by_tolerance={k: v for k, v in cv.items() if k != "0.005"},
         flip_predictors=flip_predictors(traces),
         trajectory=trajectory_curve(traces),
     )
@@ -264,78 +392,119 @@ def main():
     allres = {}
     for rd in a.runs:
         tr = load_traces(rd)
+        M = RuleMatrix(tr, all_rules())
         name = os.path.basename(rd.rstrip("/"))
-        res = {"all": summarize(tr)}
+        res = {"all": summarize(tr, M)}
         for ds in sorted({r["dataset"] for r in tr}):
-            res[ds] = summarize([r for r in tr if r["dataset"] == ds])
+            res[ds] = summarize(tr, M, [r["dataset"] == ds for r in tr])
         if any(r["dataset"] == "math500" for r in tr):
             for lv in range(1, 6):
-                sub = [r for r in tr if r["dataset"] == "math500" and r["level"] == lv]
-                if sub:
-                    s = summarize(sub)
-                    res[f"math500-L{lv}"] = {k: s[k] for k in ("n_traces", "acc_end", "acc_oracle", "flip_rate", "tokens_end")}
+                sel = [r["dataset"] == "math500" and r["level"] == lv for r in tr]
+                if any(sel):
+                    sub = [r for r, s in zip(tr, sel) if s]
+                    res[f"math500-L{lv}"] = dict(n_traces=len(sub), acc_end=round(baseline(sub)[0], 4),
+                                                 acc_oracle=round(oracle(sub)[0], 4),
+                                                 flip_rate=round(sum(classify(r) == "flip" for r in sub) / len(sub), 4),
+                                                 tokens_end=round(baseline(sub)[1], 1))
         stab = [stabilization_fraction(r) for r in tr]
         res["all"]["mean_stabilization_fraction"] = round(sum(stab) / len(stab), 4)
         ip = os.path.join(rd, "intervene.jsonl")
         if os.path.exists(ip):
-            res["intervene"] = summarize_intervene(ip)
+            res["intervene"] = summarize_intervene(ip, tr)
         allres[name] = res
-        print(name, json.dumps({k: res["all"][k] for k in ("acc_end", "acc_oracle", "flip_rate", "tokens_end", "tokens_oracle", "cv")}))
+        print(name, json.dumps({k: res["all"][k] for k in ("acc_end", "acc_oracle", "flip_rate", "tokens_end", "tokens_oracle", "cv")}), flush=True)
     with open(os.path.join(a.out, "summary.json"), "w") as f:
         json.dump(allres, f, indent=1)
 
 
-
 # ---------------------------------------------------------------- commitment test
-def stabilization_fraction(r: dict) -> float:
-    """Fraction of thinking after which every probed answer equals the final one."""
-    ps = r["probes"]
-    final = ps[-1]["ans"]
-    j = len(ps) - 1
-    while j > 0 and ps[j - 1]["ans"] == final:
-        j -= 1
-    return ps[j]["t"] / max(ps[-1]["t"], 1)
-
-
-def summarize_intervene(path: str) -> dict:
-    """P(final answer changes) under corruption vs clean resampling, per relative position."""
+def summarize_intervene(path: str, traces: list[dict] | None = None, B: int = 2000) -> dict:
+    """Commitment test. Traces were sampled with up to 50 per outcome category (kept, flip, late), so flips are
+    over-represented; whole-population numbers weight each category by its share of the sampling frame (sample 0,
+    not truncated, ever correct) and confidence intervals resample traces within categories. Whether a cut lies
+    after the stabilisation point is decided in characters, the unit in which the cut was made."""
     rows = [json.loads(line) for line in open(path)]
+    frame = [r for r in (traces or []) if r["sample"] == 0 and not r["truncated"] and classify(r) != "never"]
+    by_id = {r["id"]: r for r in frame}
+    pop = defaultdict(int)
+    for r in frame:
+        pop[classify(r)] += 1
 
     def changed(r):
         return not (r["answer"] is not None and r["orig_answer"] is not None and GRADE(r["answer"], r["orig_answer"]))
 
-    def block(sel):
-        d = {}
-        for cond in ("clean", "corrupt"):
-            sub = [r for r in rows if sel(r) and r["cond"] == cond]
-            d[cond] = dict(n=len(sub), changed=round(sum(map(changed, sub)) / max(len(sub), 1), 4),
-                           forced=round(sum(r.get("forced", r["answer"] is None) for r in sub) / max(len(sub), 1), 4),
-                           correct=round(sum(r["answer"] is not None and GRADE(r["answer"], r["gold"]) for r in sub)
-                                         / max(len(sub), 1), 4))
-        d["effect"] = round(d["corrupt"]["changed"] - d["clean"]["changed"], 4)
-        return d
-
-    out = {"by_position": {str(p): block(lambda r, p=p: r["pos"] == p) for p in sorted({r["pos"] for r in rows})}}
-    if rows and "after_stab" in rows[0]:
-        out["before_stabilization"] = block(lambda r: not r["after_stab"])
-        out["after_stabilization"] = block(lambda r: r["after_stab"])
-    out["by_category"] = {c: block(lambda r, c=c: r["category"] == c) for c in sorted({r["category"] for r in rows})}
-    out["all"] = block(lambda r: True)
-    n_correct = {c: sum(r["answer"] is not None and GRADE(r["answer"], r["gold"]) for r in rows if r["cond"] == c)
-                 for c in ("clean", "corrupt")}
-    out["all"]["accuracy_drop"] = round((n_correct["clean"] - n_correct["corrupt"]) / max(out["all"]["clean"]["n"], 1), 6)
-    out["all"]["forced_range"] = [min(b[c]["forced"] for b in out["by_position"].values() for c in ("clean", "corrupt")),
-                                  max(b[c]["forced"] for b in out["by_position"].values() for c in ("clean", "corrupt"))]
-    # Paired corrupt-minus-clean effect with a bootstrap over (trace, cut position) pairs.
     pairs = {}
     for r in rows:
         pairs.setdefault((r["id"], r["pos"]), {})[r["cond"]] = r
-    P = [(changed(v["clean"]), changed(v["corrupt"])) for v in pairs.values() if len(v) == 2]
-    if P:
-        eff = lambda Q: sum(b - a for a, b in Q) / len(Q)
+    P = []
+    for (pid, pos), v in sorted(pairs.items()):
+        if len(v) != 2:
+            continue
+        cl, co = v["clean"], v["corrupt"]
+        tr = by_id.get(pid)
+        after = (pos >= stabilization_fraction(tr, "chars")) if tr else bool(cl.get("after_stab"))
+        P.append(dict(id=pid, pos=pos, cat=cl["category"], after=after,
+                      clean=changed(cl), corrupt=changed(co),
+                      clean_ok=cl["answer"] is not None and GRADE(cl["answer"], cl["gold"]),
+                      corrupt_ok=co["answer"] is not None and GRADE(co["answer"], co["gold"]),
+                      forced_clean=bool(cl.get("forced", cl["answer"] is None)),
+                      forced_corrupt=bool(co.get("forced", co["answer"] is None))))
+    cats = sorted({p["cat"] for p in P})
+    w = {c: pop[c] for c in cats} if all(pop[c] for c in cats) else {c: 1 for c in cats}
+    W = sum(w.values())
+
+    def stats(Q):
+        if not Q:
+            return None
+        n = len(Q)
+        return dict(clean=sum(q["clean"] for q in Q) / n, corrupt=sum(q["corrupt"] for q in Q) / n,
+                    acc_drop=sum(q["clean_ok"] - q["corrupt_ok"] for q in Q) / n,
+                    forced_clean=sum(q["forced_clean"] for q in Q) / n, forced_corrupt=sum(q["forced_corrupt"] for q in Q) / n)
+
+    def weighted(Q):
+        per = {c: stats([q for q in Q if q["cat"] == c]) for c in cats}
+        per = {c: v for c, v in per.items() if v}
+        tw = sum(w[c] for c in per)
+        return {k: sum(w[c] * per[c][k] for c in per) / tw for k in next(iter(per.values()))}
+
+    def boot(Q, fn):
+        """Stratified cluster bootstrap: resample traces within each category."""
+        by = defaultdict(lambda: defaultdict(list))
+        for q in Q:
+            by[q["cat"]][q["id"]].append(q)
         rng = random.Random(0)
-        bs = sorted(eff([rng.choice(P) for _ in P]) for _ in range(2000))
-        out["paired_effect"] = dict(n_pairs=len(P), effect=round(eff(P), 4), ci=[round(bs[50], 4), round(bs[1950], 4)])
+        vals = []
+        for _ in range(B):
+            S = []
+            for c, d in by.items():
+                ids = list(d)
+                for _ in ids:
+                    S += d[rng.choice(ids)]
+            vals.append(fn(S))
+        vals.sort()
+        return [round(vals[int(0.025 * B)], 4), round(vals[int(0.975 * B) - 1], 4)]
+
+    def block(Q, weigh):
+        if not Q:
+            return None
+        s = weighted(Q) if weigh else stats(Q)
+        eff = lambda S: (lambda x: x["corrupt"] - x["clean"])(weighted(S) if weigh else stats(S))
+        return dict(n_pairs=len(Q), n_traces=len({q["id"] for q in Q}), clean=round(s["clean"], 4),
+                    corrupt=round(s["corrupt"], 4), effect=round(s["corrupt"] - s["clean"], 4), ci=boot(Q, eff),
+                    acc_drop=round(s["acc_drop"], 4), forced_clean=round(s["forced_clean"], 4),
+                    forced_corrupt=round(s["forced_corrupt"], 4))
+
+    out = dict(population=dict(pop), weights={c: round(w[c] / W, 4) for c in cats})
+    out["weighted"] = block(P, True)
+    out["weighted_unforced"] = block([q for q in P if not (q["forced_clean"] or q["forced_corrupt"])], True)
+    out["unweighted"] = block(P, False)
+    out["by_category"] = {c: block([q for q in P if q["cat"] == c], False) for c in cats}
+    kept = [q for q in P if q["cat"] == "kept"]
+    out["kept_before_stabilization"] = block([q for q in kept if not q["after"]], False)
+    out["kept_after_stabilization"] = block([q for q in kept if q["after"]], False)
+    out["by_position"] = {str(p): block([q for q in P if q["pos"] == p], True) for p in sorted({q["pos"] for q in P})}
+    out["forced_range"] = [round(min(min(v["forced_clean"], v["forced_corrupt"]) for v in out["by_position"].values()), 4),
+                           round(max(max(v["forced_clean"], v["forced_corrupt"]) for v in out["by_position"].values()), 4)]
     return out
 
 

@@ -120,7 +120,8 @@ def main():
     ap.add_argument("--datasets", nargs="+", default=["gsm8k", "math500", "aime"])
     ap.add_argument("--limit", type=int, default=None, help="max problems per dataset (seeded subsample)")
     ap.add_argument("--n", type=int, default=2, help="samples per problem")
-    ap.add_argument("--max-think", type=int, default=8192)
+    ap.add_argument("--max-think", type=int, default=8192,
+                    help="generation budget per trace: thinking, </think> and the written answer together")
     ap.add_argument("--every", type=int, default=128)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Rebuild every number, table and figure in the report from the per-trace outputs in results/ (CPU only, ~2 min),
+# Rebuild every number, table and figure in the report from the per-trace outputs in results/ (CPU only, about 7 min on 4 cores,
+# 15-20 min on a slow 2-core machine),
 # then check the recomputed numbers against the values printed in the report.
 set -euo pipefail
 export SOURCE_DATE_EPOCH=0   # byte-identical figure PDFs
 cd "$(dirname "$0")/.."
 RUNS=$(ls -d results/qwen3-0.6b results/qwen3-1.7b results/qwen3-4b results/r1-distill-1.5b 2>/dev/null)
 python -m src.analysis $RUNS --out results/summary
-python -m src.extra    $RUNS --out results/summary   # threshold transfer, probe interval, detector, rule precision (~5 min)
+python -m src.extra    $RUNS --out results/summary   # threshold transfer, probe interval, detector, rule precision
 python -m src.tables  results/summary/summary.json --out report/tables
 python -m src.figures results/summary/summary.json --out report/figures
 python -m src.verify  results/summary/summary.json

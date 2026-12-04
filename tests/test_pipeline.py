@@ -65,12 +65,13 @@ def test_reports(tmp_path):
     subprocess.run([_s.executable, "-m", "src.analysis", str(rd), "--out", str(out)], check=True,
                    cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     S = json.load(open(out / "summary.json"))
-    assert S["qwen3-0.6b"]["intervene"]["by_position"]["0.5"]["effect"] == 1.0
-    assert S["qwen3-0.6b"]["intervene"]["after_stabilization"]["corrupt"]["n"] == 1
+    iv = S["qwen3-0.6b"]["intervene"]
+    assert iv["by_position"]["0.5"]["effect"] == 1.0 and iv["weighted"]["n_pairs"] == 2
+    assert iv["by_category"]["kept"]["clean"] == 0.0 and iv["by_category"]["kept"]["corrupt"] == 1.0
     _s.argv = ["x", str(out / "summary.json"), "--out", str(tmp_path / "tab")]
     tables.main()
     assert "Flip" in open(tmp_path / "tab" / "outcomes.tex").read()
-    assert "after stab." in open(tmp_path / "tab" / "commitment.tex").read()
+    assert "all, weighted" in open(tmp_path / "tab" / "commitment.tex").read()
     _s.argv = ["x", str(out / "summary.json"), "--out", str(tmp_path / "fig")]
     figures.main()
     assert (tmp_path / "fig" / "pareto.pdf").exists()
@@ -94,5 +95,6 @@ def test_intervene(tmp_path, monkeypatch):
     rows = [json.loads(line) for line in open(tmp_path / "intervene.jsonl")]
     assert rows and all(r["answer"] is not None for r in rows)
     assert any(r["forced"] for r in rows) and not all(r["forced"] for r in rows)
-    out = A.summarize_intervene(str(tmp_path / "intervene.jsonl"))
-    assert "before_stabilization" in out and out["by_position"]["0.5"]["clean"]["n"] > 0
+    out = A.summarize_intervene(str(tmp_path / "intervene.jsonl"), A.load_traces(str(tmp_path)))
+    assert out["by_position"]["0.5"]["n_pairs"] > 0 and out["weighted"]["ci"][0] <= out["weighted"]["effect"]
+    assert 0 < out["forced_range"][1] <= 1

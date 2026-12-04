@@ -7,36 +7,40 @@ Code, data and report for the DASE7506 (HKU) final research project "Thinking Pa
 (report: `report/main.tex`). We sample thinking traces from Qwen3-0.6B, 1.7B and 4B and DeepSeek-R1-Distill-Qwen-1.5B, force an answer every ~128
 thinking tokens ("answer trajectory"), label each trace as *never / kept / late / flip* (correct-then-wrong), and
 compare label-free stopping rules and a learned stabilisation detector against an oracle that stops at the first
-correct answer. A corruption test checks
-whether thinking after the answer stabilises is still causally used.
+correct answer, counting the tokens the probes themselves cost. A corruption test checks whether the final answer
+still depends on a number in the thinking after the answer stabilises.
 
-## Reproduce the main results in about seven minutes (CPU only)
+## Reproduce the main results on a CPU (about 7-20 minutes)
 Every per-trace output of the GPU runs is committed under `results/`. From these, one script rebuilds every number,
-table and figure in the report and checks 158 numbers printed in the report against the recomputed ones.
+table and figure in the report and checks 201 numbers quoted in the text against the recomputed ones (the tables
+are generated from the same files).
 ```bash
 git clone https://github.com/bob0612/small-lrm-overthinking && cd small-lrm-overthinking
 python -m venv .venv && source .venv/bin/activate          # Python 3.11-3.13
 pip install -r requirements-cpu.txt
 python -m pytest -q tests                                   # 4 CPU tests, ~2 s
-bash scripts/reproduce_cpu.sh                               # ~7 min; ends with "158/158 claims match the report."
+bash scripts/reproduce_cpu.sh                               # ends with "201/201 claims match the report."
 ```
 `scripts/reproduce_cpu.sh` runs, in order:
 ```bash
 python -m src.analysis $RUNS --out results/summary     # RUNS = the four results/ folders
-python -m src.extra    $RUNS --out results/summary     # threshold transfer, probe interval, detector
+python -m src.extra    $RUNS --out results/summary     # threshold transfer, probe interval, detector, rule precision
 python -m src.tables  results/summary/summary.json --out report/tables     # Tables I-VI
 python -m src.figures results/summary/summary.json --out report/figures    # Figs. 1-4
 python -m src.verify  results/summary/summary.json                         # paper value vs recomputed value
 ```
-`src/verify.py` lists each checked claim with the section or table it comes from. `results/summary/summary.json`,
-`report/tables/*.tex` and `report/figures/*.pdf` come out byte-identical to the committed files
-(`git status` stays clean). To build the PDF: `cd report && latexmk -pdf main.tex` (TeX Live with IEEEtran).
+Run time: `src.analysis` and `src.extra` take about 3.5 min each on a 4-core cloud VM (single-threaded Python, so
+about 7 min in total); on a slow 2-core machine expect 15-20 min. `src/verify.py` lists each checked claim with the
+section it comes from. With the pinned CPU requirements, `results/summary/*.json` and `report/tables/*.tex` come out
+byte-identical to the committed files, and so do `report/figures/*.pdf` because the script sets
+`SOURCE_DATE_EPOCH=0` and the figures are saved without creation dates; a different matplotlib version can change
+the PDF bytes but not the plotted values. To build the PDF: `cd report && latexmk -pdf main.tex` (TeX Live with IEEEtran).
 
 ## Reproduce everything from scratch (GPU)
 ```bash
 bash scripts/pod_setup.sh      # pip install -r requirements.txt
 bash scripts/run_all.sh        # ~10 h on one A40: traces + probes and commitment test for 4 models, then reproduce_cpu.sh
-bash scripts/run_all.sh --limit 5   # smoke test, a few minutes
+bash scripts/run_all.sh --limit 5   # smoke test: 5 problems per dataset, writes to results-smoke/, runs only src.analysis
 ```
 Hardware: one GPU with at least 40 GB (we used an NVIDIA A40 48 GB on RunPod, image
 `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404`, CUDA 12.8, PyTorch 2.8, Python 3.11). Time: about 2 h per model
@@ -58,7 +62,9 @@ vLLM 0.11.0 breaks with transformers 5.x, and `datasets` 5.x needs a newer `hugg
 ## Models, data and checkpoints
 No model is trained or fine-tuned in this project, so there are no checkpoints of our own. The four models are public
 checkpoints, downloaded automatically from the Hugging Face Hub at these exact revisions (pinned in
-`scripts/run_all.sh` and recorded in each `results/<model>/config.json`):
+`scripts/run_all.sh`). Each `results/<model>/config.json` records the revision actually loaded as
+`resolved_revision`; for the Qwen3 runs the `revision` argument was left empty and the Hub's main branch resolved to
+the commits below, which `run_all.sh` now pins explicitly.
 
 | Model | Revision |
 |---|---|
@@ -74,10 +80,13 @@ same prompt and settings are used for all models. No API keys or accounts are ne
 answers are stored with each trace.
 
 ## Settings
-Thinking mode, temperature 0.6, top-p 0.95, top-k 20, 2 samples per problem, at most 8,192 thinking tokens, a greedy
-answer probe every ~128 tokens (snapped back to a line end). Commitment test: up to 50 kept, flip and late traces per
-model (sample 0, not truncated), cuts at 25/50/75/90% of the thinking, seed 0. Threshold selection: 5-fold
-cross-validation grouped by problem, tolerances 0.5 and 2 points.
+Thinking mode, temperature 0.6, top-p 0.95, top-k 20 (also for R1-Distill), 2 samples per problem, a budget of
+8,192 generated tokens for thinking and answer together, a greedy answer probe (at most 40 tokens) every ~128 tokens
+(snapped back to a line end). Commitment test: up to 50 kept and all flip and late traces per model (sample 0, not
+truncated, ever correct), cuts at 25/50/75/90% of the thinking, seed 0; pooled results are weighted by category share
+with a trace-level stratified bootstrap. Threshold selection: 5-fold cross-validation grouped by problem (same folds
+for every model), tolerances 0.5 and 2 points, 206 rules; the detector's threshold is chosen by an inner 4-fold CV.
+Net cost adds 11 suffix tokens plus the answer (one token per character, plus one) for every probe up to the stop.
 
 ## Layout
 | Path | What it does |
@@ -86,11 +95,11 @@ cross-validation grouped by problem, tolerances 0.5 and 2 points.
 | `src/backend.py` | vLLM wrapper: thinking-mode sampling, greedy answer probes with log-probs, continuations |
 | `src/run.py` | Samples traces, probes the answer every `--every` tokens, writes `traces.jsonl` and `config.json` |
 | `src/grade.py` | `\boxed{}` extraction, normalisation, `math-verify` equivalence |
-| `src/analysis.py` | Outcome categories, stopping rules, grouped 5-fold CV, bootstrap CIs, flip predictors, commitment-test summary |
+| `src/analysis.py` | Outcome categories, answer equivalence classes, stopping rules and their net cost, grouped 5-fold CV, bootstrap CIs, flip predictors, weighted commitment-test summary |
 | `src/intervene.py` | Commitment test: corrupt the last number at 25/50/75/90% of the trace, continue, compare to clean resampling |
 | `src/tables.py`, `src/figures.py` | LaTeX tables and figures for the report |
-| `src/extra.py` | Threshold transfer between models, probe-interval sensitivity, learned stabilisation detector |
-| `src/verify.py` | Checks the numbers printed in the report against `summary.json` and `extra.json` |
+| `src/extra.py` | Threshold transfer between models (on held-out folds), probe-interval sensitivity, learned stabilisation detector, rule precision |
+| `src/verify.py` | Checks the numbers quoted in the report text against `summary.json` and `extra.json` |
 | `scripts/` | `pod_setup.sh`, `run_all.sh` (GPU), `reproduce_cpu.sh` (CPU) |
 | `tests/` | CPU tests with a fake character-level model (no GPU or download needed) |
 | `report/` | IEEE-format LaTeX source of the paper, tables and figures |
