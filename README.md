@@ -3,23 +3,24 @@
 **When do small reasoning models think themselves out of a correct answer, and can a stopping rule that needs no
 gold answer catch it?**
 
-Code, data and report for the DASE7506 (HKU) final research project "Thinking Past the Answer at Small Scale"
+Code, data and report for the DASE7506 (HKU) final research project "Settled but Still Thinking"
 (report: `report/main.tex`). We sample thinking traces from Qwen3-0.6B, 1.7B and 4B and DeepSeek-R1-Distill-Qwen-1.5B, force an answer every ~128
-thinking tokens ("answer trajectory"), label each trace as *never / kept / late / flip* (correct-then-wrong), and
+thinking tokens ("answer trajectory"), label each trace as *never / kept / late / flip* (correct-then-wrong; flips are also reported for traces that end
+their thinking within the token budget, since a truncated trace's last answer is forced at the cap), and
 compare label-free stopping rules and a learned stabilisation detector against an oracle that stops at the first
 correct answer, counting the tokens the probes themselves cost. A corruption test checks whether the final answer
 still depends on a number in the thinking after the answer stabilises.
 
-## Reproduce the main results on a CPU (about 7-20 minutes)
+## Reproduce the main results on a CPU (about 10-25 minutes)
 Every per-trace output of the GPU runs is committed under `results/`. From these, one script rebuilds every number,
-table and figure in the report and checks 178 claims in the text against the recomputed numbers (the tables are
+table and figure in the report and checks 213 numbers transcribed from the text (listed in `src/verify.py`) against the recomputed ones (the tables are
 generated from the same files, and the check also confirms that the transfer table's diagonal equals Table III).
 ```bash
 git clone https://github.com/bob0612/small-lrm-overthinking && cd small-lrm-overthinking
-python -m venv .venv && source .venv/bin/activate          # Python 3.11-3.13
+python -m venv .venv && source .venv/bin/activate          # Python 3.12 or 3.13 (numpy 2.5 needs >= 3.12)
 pip install -r requirements-cpu.txt
-python -m pytest -q tests                                   # 4 CPU tests, ~2 s
-bash scripts/reproduce_cpu.sh                               # ends with "178/178 claims match the report."
+python -m pytest -q tests                                   # 4 CPU tests, ~5 s
+bash scripts/reproduce_cpu.sh                               # ends with "213/213 claims match the report."
 ```
 `scripts/reproduce_cpu.sh` runs, in order:
 ```bash
@@ -29,8 +30,8 @@ python -m src.tables  results/summary/summary.json --out report/tables     # Tab
 python -m src.figures results/summary/summary.json --out report/figures    # Figs. 1-5
 python -m src.verify  results/summary/summary.json                         # paper value vs recomputed value
 ```
-Run time: `src.analysis` and `src.extra` take about 3.5 min each on a 4-core cloud VM (single-threaded Python, so
-about 7 min in total); on a slow 2-core machine expect 15-20 min. `src/verify.py` lists each checked claim with the
+Run time: about 10 min in total on a 4-core cloud VM (`src.analysis` and `src.extra` take about 5 min each; single-threaded
+Python); on a slow 2-core machine expect 20-25 min. `src/verify.py` lists each checked claim with the
 section it comes from. With the pinned CPU requirements, `results/summary/*.json` and `report/tables/*.tex` come out
 byte-identical to the committed files, and so do `report/figures/*.pdf` because the script sets
 `SOURCE_DATE_EPOCH=0` and the figures are saved without creation dates; a different matplotlib version can change
@@ -97,7 +98,7 @@ for the one forced answer at its cap, and a rule with a minimum token count star
 | `src/backend.py` | vLLM wrapper: thinking-mode sampling, greedy answer probes with log-probs, continuations |
 | `src/run.py` | Samples traces, probes the answer every `--every` tokens, writes `traces.jsonl` and `config.json` |
 | `src/grade.py` | `\boxed{}` extraction, normalisation, `math-verify` equivalence |
-| `src/analysis.py` | Outcome categories, answer equivalence classes, stopping rules and their net cost, grouped 5-fold CV, bootstrap CIs, flip predictors, weighted commitment-test summary |
+| `src/analysis.py` | Outcome categories, answer equivalence classes, stopping rules and their net cost, grouped 5-fold CV, bootstrap CIs (flip rates; paired held-out accuracy change and net saving of each selected rule), flip predictors, weighted commitment-test summary |
 | `src/intervene.py` | Commitment test: corrupt the last number at 25/50/75/90% of the trace, continue, compare to clean resampling |
 | `src/tables.py`, `src/figures.py` | LaTeX tables and figures for the report |
 | `src/extra.py` | Threshold transfer between models (on held-out folds) and between GSM8K and MATH-500, probe-interval sensitivity, learned stabilisation detector, rule vs detector at matched held-out loss, rule precision |

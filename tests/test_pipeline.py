@@ -38,6 +38,8 @@ def test_end_to_end(tmp_path):
     assert sum(1 for _ in open(path)) == 6
     s = A.summarize(tr)
     assert s["flip_rate"] == round(2 / 6, 4)
+    assert s["flip_rate_natural"] == round(2 / 6, 4) and s["flips_truncated"] == 0
+    assert "delta_acc_ci" in s["cv"] and "net_saved_ci" in s["cv"]
     assert s["acc_oracle"] == round(4 / 6, 4) and s["acc_end"] == round(2 / 6, 4)
     # the fake model is confident once the same answer is written twice, so a confidence
     # rule stops A at its second ANS=5 (correct) and beats full thinking

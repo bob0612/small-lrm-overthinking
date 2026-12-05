@@ -104,9 +104,9 @@ def fig_flip_by_level(S, path):
     w = 0.8 / max(len(S), 1)
     for i, (m, res) in enumerate(S.items()):
         d = [res.get(f"math500-L{lv}", {}) for lv in range(1, 6)]
-        ys = [100 * x.get("flip_rate", 0) for x in d]
+        ys = [100 * x.get("flip_rate_natural", 0) for x in d]  # traces that end their thinking naturally
         # 95% bootstrap interval over problems (both samples of a problem resampled together); Wilson as fallback
-        ci = [tuple(x["flip_rate_ci"]) if "flip_rate_ci" in x else wilson(x.get("flip_rate", 0), x.get("n_traces", 1))
+        ci = [tuple(x["flip_rate_natural_ci"]) if "flip_rate_natural_ci" in x else wilson(x.get("flip_rate", 0), x.get("n_traces", 1))
               for x in d]
         xs = [lv + (i - (len(S) - 1) / 2) * w for lv in range(1, 6)]
         ax.bar(xs, ys, width=w, color=COLORS.get(m), label=LABEL.get(m, m))
