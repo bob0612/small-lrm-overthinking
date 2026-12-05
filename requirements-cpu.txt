@@ -1,4 +1,4 @@
-# Enough to rebuild every number, table and figure from results/ without a GPU (tested with Python 3.13).
+# Enough to rebuild every number, table and figure from results/ without a GPU (Python 3.12 or 3.13; tested with 3.12 and 3.13).
 math-verify[antlr4_13_2]==0.8.0   # the grader version matters for exact numbers
 latex2sympy2_extended==1.10.2
 sympy==1.14.0

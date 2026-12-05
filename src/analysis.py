@@ -108,6 +108,10 @@ def classify(r: dict) -> str:
     return "flip"  # was correct at some point, wrong when thinking ended
 
 
+def flip_rate(traces) -> float:
+    return sum(classify(r) == "flip" for r in traces) / max(len(traces), 1)
+
+
 def first_correct_t(r: dict) -> int | None:
     for p in r["probes"]:
         if p["ok"]:
@@ -255,6 +259,7 @@ def cv_select(traces, rules, folds=5, tol=0.005, seed=0, M=None, sel=None, targe
     else:
         ms, mt = np.ones(len(M.traces), bool), np.ones(len(T.traces), bool)
     picks, acc, tok, net, n = [], 0.0, 0.0, 0.0, 0
+    ok_ho, net_ho = np.full(len(T.traces), np.nan), np.full(len(T.traces), np.nan)  # held-out outcome per trace
     for k in range(folds):
         tr = (fs != k) & ms
         te = (ft == k) & mt
@@ -262,15 +267,38 @@ def cv_select(traces, rules, folds=5, tol=0.005, seed=0, M=None, sel=None, targe
             continue
         i = pick(M, tr, tol)
         if i is None:
+            ok_ho[te], net_ho[te] = T.base_ok[te], T.base_tok[te]
             a, t, c = T.base_ok[te].sum(), T.base_tok[te].sum(), T.base_tok[te].sum()
             picks.append("full")
         else:
+            ok_ho[te], net_ho[te] = T.ok[i, te], T.net[i, te]
             a, t, c = T.ok[i, te].sum(), T.tok[i, te].sum(), T.net[i, te].sum()
             ru = M.rules[i]
             picks.append(f"{ru[0]}{ru[1]}")
         acc, tok, net, n = acc + a, tok + t, net + c, n + te.sum()
     b_acc = T.base_ok[mt].mean()
-    return dict(acc=acc / n, delta_acc=round(acc / n - b_acc, 6), tokens=tok / n, net_tokens=net / n, picks=picks)
+    ci = paired_ci(T.traces, mt, ok_ho, net_ho, T.base_ok, T.base_tok)
+    return dict(acc=acc / n, delta_acc=round(acc / n - b_acc, 6), tokens=tok / n, net_tokens=net / n, picks=picks, **ci)
+
+
+def paired_ci(traces, mask, ok, net, base_ok, base_tok, B=1000, seed=0):
+    """95% CIs for the held-out accuracy change (points) and net saving (%) against full thinking on the same traces,
+    from a bootstrap over problems (both samples of a problem resampled together). The CV picks are held fixed, so the
+    interval reflects which problems were evaluated, not the variability of the selection."""
+    idx = np.where(np.asarray(mask, bool))[0]
+    by = defaultdict(list)
+    for i in idx:
+        by[traces[i]["id"]].append(i)
+    groups = list(by.values())
+    d_ok = np.array([ok[g].sum() - base_ok[g].sum() for g in groups])
+    s_net, s_tok, cnt = (np.array([net[g].sum() for g in groups]), np.array([base_tok[g].sum() for g in groups]),
+                         np.array([len(g) for g in groups]))
+    rng = np.random.default_rng(seed)
+    w = rng.multinomial(len(groups), np.full(len(groups), 1 / len(groups)), size=B)  # bootstrap counts per problem
+    da = 100 * (w @ d_ok) / (w @ cnt)
+    ns = 100 * (1 - (w @ s_net) / (w @ s_tok))
+    q = lambda v: [round(float(np.percentile(v, 2.5)), 3), round(float(np.percentile(v, 97.5)), 3)]
+    return dict(delta_acc_ci=q(da), net_saved_ci=q(ns))
 
 
 # ---------------------------------------------------------------- statistics
@@ -378,6 +406,7 @@ def summarize(traces, M: RuleMatrix | None = None, sel=None):
     wasted = [1 - (first_correct_t(r) / max(r["probes"][-1]["t"], 1)) for r in traces
               if classify(r) in ("kept", "late", "flip")]
     nat = [r for r in traces if r["natural_answer"] is not None and not r["truncated"]]
+    natural = [r for r in traces if not r["truncated"]]
     cv = {str(t): cv_select(None, rules, tol=t, M=M, sel=sel) for t in (0.005, 0.01, 0.02, 0.05)}
     return dict(
         n_traces=n, n_problems=len({r["id"] for r in traces}),
@@ -394,11 +423,17 @@ def summarize(traces, M: RuleMatrix | None = None, sel=None):
         flip_rate=round(cats["flip"] / n, 4),
         flip_rate_ci=[round(x, 4) for x in bootstrap_ci(traces, lambda s: sum(classify(r) == "flip" for r in s) / len(s))],
         flip_share_of_ever_correct=round(cats["flip"] / max(ever, 1), 4),
+        # A truncated trace's last answer is forced at the budget cap, not written by the model; flips among traces that
+        # end their thinking naturally are the model abandoning a correct answer on its own.
+        flips_truncated=sum(classify(r) == "flip" and r["truncated"] for r in traces),
+        flip_rate_natural=round(flip_rate(natural), 4),
+        flip_rate_natural_ci=[round(x, 4) for x in bootstrap_ci(natural, flip_rate)],
         mean_wasted_fraction_after_first_correct=round(sum(wasted) / max(len(wasted), 1), 4),
         rules=curve,
         cv=cv["0.005"],
         cv_by_tolerance={k: v for k, v in cv.items() if k != "0.005"},
-        flip_predictors=flip_predictors(traces),
+        flip_predictors=flip_predictors(natural),
+        flip_predictors_incl_truncated=flip_predictors(traces),
         trajectory=trajectory_curve(traces),
     )
 
@@ -427,7 +462,10 @@ def main():
                                                  flip_rate=round(sum(classify(r) == "flip" for r in sub) / len(sub), 4),
                                                  flip_rate_ci=[round(x, 4) for x in bootstrap_ci(
                                                      sub, lambda s: sum(classify(r) == "flip" for r in s) / len(s))],
-                                                 tokens_end=round(baseline(sub)[1], 1))
+                                                 tokens_end=round(baseline(sub)[1], 1),
+                                                 truncated=round(sum(r["truncated"] for r in sub) / len(sub), 4),
+                                                 flip_rate_natural=round(flip_rate(nat_sub := [r for r in sub if not r["truncated"]]), 4),
+                                                 flip_rate_natural_ci=[round(x, 4) for x in bootstrap_ci(nat_sub, flip_rate)])
         stab = [stabilization_fraction(r) for r in tr]
         res["all"]["mean_stabilization_fraction"] = round(sum(stab) / len(stab), 4)
         ip = os.path.join(rd, "intervene.jsonl")

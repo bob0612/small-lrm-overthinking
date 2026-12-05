@@ -1,12 +1,13 @@
 \documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
 \usepackage{graphicx,booktabs,amsmath,amssymb,url,multirow,balance}
 \usepackage[hidelinks]{hyperref}
-\hypersetup{pdftitle={Thinking Past the Answer at Small Scale: Correct-then-Wrong Reasoning and Label-Free Stopping in 0.6B--4B Reasoning Models},pdfauthor={Xuanzhi Liu}}
+\hypersetup{pdftitle={Settled but Still Thinking: Correct-then-Wrong Reasoning and Label-Free Stopping in 0.6B--4B Reasoning Models},pdfauthor={Xuanzhi Liu}}
 \renewcommand{\UrlBreaks}{\do\/\do-}
 \newcommand{\repo}{\url{https://github.com/bob0612/small-lrm-overthinking}}
 
 \begin{document}
-\title{Thinking Past the Answer at Small Scale:\\Correct-then-Wrong Reasoning and Label-Free Stopping in 0.6B--4B Reasoning Models}
+\title{Settled but Still Thinking:\\Correct-then-Wrong Reasoning and Label-Free Stopping in 0.6B--4B Reasoning Models}
 \author{\IEEEauthorblockN{Xuanzhi Liu}\IEEEauthorblockA{Student ID 3036797441\\The University of Hong Kong}}
 \maketitle
 
@@ -16,11 +17,11 @@ We study this overthinking at small scale, in Qwen3-0.6B, 1.7B and 4B and in Dee
 an answer every $\sim$128 thinking tokens in 8{,}480 traces on GSM8K, MATH-500 and AIME. We ask how often these models
 abandon a correct answer, how much of an oracle's savings stopping rules that never see the gold answer can recover,
 and whether the thinking after the answer settles still depends on its content. Correct-then-wrong traces fall from
-5.7\% at 0.6B to 1.7\% at 4B, while the share of thinking spent after the first correct answer rises from 58\% to 75\%.
+5.7\% at 0.6B to 1.7\% at 4B (4.2\% to 1.2\% among traces that finish thinking within the token budget), while the share of thinking spent after the first correct answer rises from 58\% to 75\%.
 Stopping at the first correct answer would save 36--62\% of thinking tokens. Counting the tokens that probing itself
 costs, rules with cross-validated thresholds save 0--7\% on Qwen3 for a held-out loss of under one point and 10--27\%
-for a loss of up to 2 points; on R1-Distill they save 20\% and 31\%. Thresholds tuned on one model family, or on
-GSM8K for MATH-500, cost several points. Changing one number in the trace has no detectable effect on the final answer
+for a loss of up to 2 points; on R1-Distill they save 20\% and 31\%. Thresholds tuned on R1-Distill cost the Qwen3 models 6--7 points, and thresholds tuned on
+GSM8K cost 3--8 points on MATH-500; in the reverse directions they lose at most 1.2 points. Changing one number in the trace has no detectable effect on the final answer
 of any of the four models once results are weighted to the trace population.
 Code and data: \repo.
 \end{abstract}
@@ -41,8 +42,8 @@ length: on easy problems they spend thousands of tokens after the answer is alre
 \cite{chen2024overthinking,sui2025stop}. Extra thinking is also not always neutral. Caldarella et al.\ show that
 stopping at the first correct prefix would raise the AIME 2025 accuracy of a Qwen3 model (size not stated) from
 58.3\% to 91.7\%
-\cite{caldarella2026thinking}, and Guan et al.\ find that the earliest accuracy peak along the trajectory is 9.03
-points more accurate than full thinking, averaged over six models and four benchmarks \cite{guan2026pareto}. These
+\cite{caldarella2026thinking}, and Guan et al.\ find that, in their setup, the earliest accuracy peak along the trajectory is 9.03
+points more accurate than the full-thinking endpoint, averaged over six models and four benchmarks \cite{guan2026pareto}. These
 oracles need the gold answer; a deployed stopping policy does not have it.
 
 Most of this work, including early-exit methods \cite{liu2025convergence,zhang2025know} and the commitment analysis
@@ -65,11 +66,11 @@ the trace before and after that point. Section~\ref{sec:results} takes the three
 
 We record answer trajectories for 8{,}480 thinking traces of three small Qwen3 models and of
 DeepSeek-R1-Distill-Qwen-1.5B on GSM8K, MATH-500 and AIME, and release them with the code; Fig.~\ref{fig:mech}
-illustrates the method on one real trace. Correct-then-wrong traces fall from 5.7\% at 0.6B to 1.7\% at 4B, while the
-share of thinking after the first correct answer grows to 75\%. In a held-out evaluation that counts the cost of
+illustrates the method on one real trace. Correct-then-wrong traces fall from 5.7\% at 0.6B to 1.7\% at 4B, about 40\% of them traces that hit the
+token budget, while the share of thinking after the first correct answer grows to 75\%. In a held-out evaluation that counts the cost of
 probing, label-free rules recover a small part of the oracle's savings on Qwen3 and none for Qwen3-1.7B within half a
-point; on R1-Distill they recover about 40\% of it. Thresholds do not carry over between model families or from easy
-to hard data. A controlled corruption test finds no detectable population-level dependence of the final answer on a
+point; on R1-Distill they recover about 40\% of it in net tokens. Thresholds do not carry over from R1-Distill to
+Qwen3 or from easy to hard data. A controlled corruption test finds no detectable population-level dependence of the final answer on a
 single changed number in any model.
 
 \section{Related Work}
@@ -163,7 +164,7 @@ tolerance and net-cost criterion.
 For sample-0 traces that are not truncated and are ever correct, we take up to 50 kept traces and all flip and late
 traces (flip and late traces are therefore oversampled), and cut each at 25/50/75/90\% of its thinking (measured in
 characters). We change the last number in the cut ($x\to x+d$ with $d\in\{\pm1,\pm2,\pm3\}$, or $x\to 2x$, chosen at
-random) and sample a continuation; a clean continuation from the same cut is the control, since sampling alone changes
+random; a decimal moves by $\pm0.5$, $\pm1$ or $\pm2$) and sample a continuation; a clean continuation from the same cut is the control, since sampling alone changes
 answers. The \emph{effect} is the difference between how often the final answer changes under corruption and under
 clean resampling. Pooled results are weighted by each category's share of the sampled population, and 95\% confidence
 intervals come from 2{,}000 bootstrap draws that resample whole traces within each category.
@@ -194,7 +195,7 @@ of both; Fig.~\ref{fig:traj} shows how the forced answer improves along the trac
 
 \begin{table}[t]
 \centering
-\caption{Accuracy, outcomes (\%) and mean thinking tokens}
+\caption{Accuracy, outcomes (\%) and mean thinking tokens. Nat.: flip rate among traces that end their thinking within the budget}
 \label{tab:outcomes}
 \scriptsize
 \setlength{\tabcolsep}{3.5pt}
@@ -212,8 +213,11 @@ stop.}
 
 \subsection{Harmful Versus Wasted Overthinking}
 Flips exist at every size but are a small minority: 5.7\% of all traces for 0.6B (95\% CI 4.7--6.8), 2.6\% for 1.7B
-(1.9--3.4) and 1.7\% for 4B (1.1--2.4), or 7.4\%, 2.9\% and 1.8\% of traces that were ever correct. The flip rate
-falls by a factor of three from 0.6B to 4B, while accuracy rises from 71.6\% to 92.0\%. Stopping at the first correct
+(1.9--3.4) and 1.7\% for 4B (1.1--2.4), or 7.4\%, 2.9\% and 1.8\% of traces that were ever correct. About 40\% of these flips (45, 22 and 14) are traces
+that hit the 8{,}192-token budget while still thinking, whose last answer is forced at the cap rather than written by
+the model. Among traces that end their thinking naturally the flip rate is 4.2\% (3.3--5.3), 1.8\% (1.1--2.5) and
+1.2\% (0.6--1.8) (Nat.\ in Table~\ref{tab:outcomes}). Either way it falls by a factor of three to four from 0.6B to
+4B, while accuracy rises from 71.6\% to 92.0\%. Stopping at the first correct
 probe would add 5.7, 2.6 and 1.7 points (Table~\ref{tab:outcomes}). These gains are smaller than those reported for
 larger models \cite{guan2026pareto,caldarella2026thinking}, largely because most of our problems are easier and a weak
 model's errors are mostly \emph{never} correct (22.7\% of 0.6B traces) rather than flips.
@@ -224,31 +228,37 @@ earlier (Fig.~\ref{fig:traj}: at half the trace 4B's forced answer is 81\% accur
 earlier: all three spend 3{,}000--3{,}200 thinking tokens on average. Overthinking at this scale is therefore mostly
 \emph{wasted}, increasingly so with size, while \emph{harmful} overthinking is concentrated in the smallest model.
 
-Within MATH-500, the 0.6B flip rate is highest on level-5 problems (11.6\% against 4.8--6.7\% for levels 1--4;
-Fig.~\ref{fig:level}); for 1.7B and 4B it stays at or below 3.5\% at every level. On GSM8K, which is easy for all three
-models, flips still occur in 4.3\%, 2.9\% and 1.9\% of traces. Most AIME traces are truncated, so we report the AIME
+Within MATH-500, where up to 43\% of level-5 traces are truncated, we count flips among traces that end naturally
+(Fig.~\ref{fig:level}). The 0.6B flip rate is highest on level-5 problems (7.8\% against 3.6--5.9\% for levels 1--4;
+11.6\% if truncated traces are included); for 1.7B and 4B it stays at or below 1.6\% at every level. On GSM8K, which
+is easy for all three models and where at most 2\% of traces are truncated, flips still occur in 4.3\%, 2.9\% and
+1.9\% of traces. Most AIME traces are truncated, so we report the AIME
 rows but do not interpret them.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.85\columnwidth]{figures/flip_by_level.pdf}
-\caption{Flip rate by MATH-500 difficulty level, with 95\% Wilson intervals.}
+\caption{Flip rate among traces that end their thinking within the budget, by MATH-500 difficulty level, with 95\%
+bootstrap intervals over problems.}
 \label{fig:level}
 \end{figure}
 
 To see what predicts a flip, Table~\ref{tab:pred} compares signals available at the first correct probe between flip
-and kept traces, using no gold answer and nothing from later in the trace (0.5 is chance; $\downarrow$ marks signals
-for which lower values indicate a flip; difficulty is 0 for GSM8K, the level 1--5 for MATH-500 and 6 for AIME). The
-strongest signal is the probability of the forced answer: flips start from a less confident correct answer (mean 0.45
-vs.\ 0.72 for 0.6B), which separates them with AUC 0.76 for 0.6B, falling to 0.58 for 4B. For 0.6B and 1.7B, flips
-also reach the correct answer \emph{later} (after 1{,}490 and 1{,}420 thinking tokens on average, against 760 for kept
-traces; AUC 0.63 and 0.62), so a correct answer found late in a long search is more fragile than one found early. For
-4B the means differ as much, but the AUC of 0.52 shows that a few long flips drive the difference. Hesitation words separate
-the classes mainly for 4B (AUC 0.64), and the number of distinct earlier answers is weak at all sizes.
+and kept traces that end naturally, using no gold answer and nothing from later in the trace (0.5 is chance;
+$\downarrow$ marks signals for which lower values indicate a flip; difficulty is 0 for GSM8K, the level 1--5 for
+MATH-500 and 6 for AIME). We leave out truncated traces because their last answer is forced at the cap; including
+them makes correct answers found late look much more fragile (token AUC 0.63 instead of 0.59 for 0.6B). For 0.6B the
+strongest signal is the probability of the forced answer: flips start from a less confident correct answer (mean 0.47
+vs.\ 0.72), which separates them with AUC 0.74. The signal fades with size (0.56 for 1.7B, 0.51 for 4B). Flips also
+reach the correct answer somewhat later (after 1{,}040 thinking tokens on average against 670 for kept 0.6B traces;
+AUC 0.59, and 0.57 for 1.7B). For 4B only hesitation words separate the classes (AUC 0.64). For 1.7B and 4B, flips
+are more common on \emph{easier} problems (difficulty AUC 0.62, reversed): their natural flips occur mostly on GSM8K
+(2.6\% and 1.7\% of naturally ending traces, against 0.9\% and 0.6\% on MATH-500), as in the examples of Section~\ref{sec:limits}.
+With 33 and 22 flips, the 1.7B and 4B columns are imprecise.
 
 \begin{table}[t]
 \centering
-\caption{AUC of flip predictors at the first correct probe, flip vs.\ kept}
+\caption{AUC of flip predictors at the first correct probe, flip vs.\ kept, traces that end their thinking within the budget}
 \label{tab:pred}
 \scriptsize
 \setlength{\tabcolsep}{3pt}
@@ -259,13 +269,16 @@ the classes mainly for 4B (AUC 0.64), and the number of distinct earlier answers
 Fig.~\ref{fig:pareto} plots each rule family's accuracy--token frontier, and Table~\ref{tab:stop} gives held-out
 results of the cross-validated rule and the learned detector: the change in accuracy (points), thinking tokens saved
 and net tokens saved (\%, relative to full thinking). The oracle sits far above every frontier: it is more accurate
-than full thinking and 36--62\% cheaper. Within 0.5 points, cross-validation finds little worth probing for. For 0.6B
+than full thinking and 36--62\% cheaper. At the 0.5-point tolerance, cross-validation finds little worth probing for. For 0.6B
 it chooses full thinking in three of five folds and saves 2.1\% net; for 1.7B it chooses full thinking in every fold;
 for 4B consistency-plus-confidence rules save 15.8\% of thinking tokens and 6.5\% net, since probing every 128 tokens
 costs 12--13\% of the thinking. Allowing a 2-point loss, cross-validation selects a 4{,}096-token budget for 0.6B,
 which needs a single forced answer and saves 27.3\% net, and confidence-based rules for 1.7B and 4B, which save 10.2\%
 and 19.0\% net. Probing every 512 tokens lowers the overhead to about 3\% and raises the 0.5-point net savings to
-9.0\%, 2.1\% and 11.1\% (Table~\ref{tab:interval}).
+9.0\%, 2.1\% and 11.1\% (Table~\ref{tab:interval}). Paired bootstrap intervals over problems, with the
+cross-validated choices held fixed, show that these small losses are real but small: $-0.7$ points (95\% CI $-1.2$
+to $-0.2$) for 4B at the 0.5-point tolerance and $-1.7$ ($-2.5$ to $-0.8$) for 0.6B at 2 points. The intervals of
+the net savings are 1--3 points wide on either side, e.g.\ 27.3\% (25.7--28.7) for that 0.6B budget rule.
 
 The rules do better on easy data. Tuned and evaluated on GSM8K alone, they save 12\%, 16\% and 31\% net for held-out
 losses of 0.6--0.8 points; on MATH-500 they choose full thinking for 0.6B and 1.7B. Thresholds do not carry from easy
@@ -281,15 +294,17 @@ Within 0.5 points it chooses full thinking for 0.6B and 1.7B and saves 2.3\% net
 losses differ, because the rule is the best of 206 candidates on the training folds and its loss tends to exceed the
 tolerance, while the detector's inner-CV threshold is conservative. Fig.~\ref{fig:matched} therefore compares them
 along their held-out loss--saving curves over six tolerances: at matched loss the rule saves more for 0.6B, 1.7B
-and R1-Distill, and neither dominates for 4B. Predicting that the answer will not change is easier than
+and R1-Distill, and neither dominates for 4B. These are point estimates; where the two curves lie within a few
+points of each other, as for 4B and part of the 1.7B curve, the difference is within the bootstrap intervals above. Predicting that the answer will not change is easier than
 predicting that it is right, and ten features of the probe sequence do not beat the best simple rule.
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=\textwidth]{figures/matched.pdf}
-\caption{Held-out accuracy loss against net tokens saved for the CV rule and the detector at tolerances of 0.25, 0.5,
-1, 2, 3 and 5 points; the origin is full thinking.}
-\label{fig:matched}
+\includegraphics[width=\textwidth]{figures/pareto.pdf}
+\caption{Accuracy against mean thinking tokens (relative to full thinking) for the in-sample Pareto frontier of each
+rule family, pooled over datasets. Hollow markers: cross-validated rule on held-out folds at the 0.5- and 2-point
+tolerances.}
+\label{fig:pareto}
 \end{figure*}
 
 \begin{table*}[t]
@@ -303,11 +318,10 @@ predicting that it is right, and ten features of the probe sequence do not beat 
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=\textwidth]{figures/pareto.pdf}
-\caption{Accuracy against mean thinking tokens (relative to full thinking) for the in-sample Pareto frontier of each
-rule family, pooled over datasets. Hollow markers: cross-validated rule on held-out folds at the 0.5- and 2-point
-tolerances.}
-\label{fig:pareto}
+\includegraphics[width=\textwidth]{figures/matched.pdf}
+\caption{Held-out accuracy loss against net tokens saved for the CV rule and the detector at tolerances of 0.25, 0.5,
+1, 2, 3 and 5 points; the origin is full thinking.}
+\label{fig:matched}
 \end{figure*}
 
 A deployed rule also needs thresholds chosen for the model it serves. Table~\ref{tab:transfer} applies thresholds tuned
@@ -348,11 +362,14 @@ and the population-weighted total.
 Once a kept trace's answer has reached its final value, resampling the rest of the thinking almost never changes it
 (0.7--1.6\% of clean continuations). The stabilisation point comes on average at 54\%, 39\% and 32\% of the trace, so
 the remaining thinking re-checks an answer that, in our resampling test, it does not change. Before that point, clean
-resampling changes the answer in 17\% of 0.6B continuations but in at most 2\% for 1.7B and 4B, whose kept traces are
-already stable early. Changing a number in the trace has no detectable effect beyond resampling. Weighted to the
+resampling changes the answer in 17\% of 0.6B continuations but in 2.1\% and 0\% for 1.7B and 4B, whose kept traces
+are already stable early (for 4B, no continuation of the 32 pairs before stabilisation changed in either condition; a
+95\% upper bound is about 9\%). Changing a number in the trace has no detectable effect beyond resampling. Weighted to the
 population, the effect is $-0.5$ points (95\% CI $-3.7$ to 2.5) for 0.6B, $+1.8$ ($-0.3$ to 4.2) for 1.7B and $-0.5$
-($-2.2$ to 1.1) for 4B. Only flip traces of 1.7B respond ($+13.2$, CI 1.9 to 25.0), and they are 1.6\% of the
-population; there, corruption moves some continuations away from the wrong final answer, and accuracy after
+($-2.2$ to 1.1) for 4B. Of the 20 subset intervals in Table~\ref{tab:commit}, apart from the degenerate 4B one, three lie at or
+above zero: flip traces of 1.7B ($+13.2$, CI 1.9 to 25.0) and of R1-Distill (Section~\ref{sec:r1}), and kept 1.7B
+traces before stabilisation ($+4.2$, 0.0 to 9.8). With this many intervals one or two would do so by chance, so we read them as
+suggestive. The 1.7B flip traces are 1.6\% of the population; there, corruption moves some continuations away from the wrong final answer, and accuracy after
 corruption is 7.5 points higher than after clean resampling. Without weighting,
 which overrepresents flips, 1.7B shows $+4.2$ (1.1 to 7.5); the weighted estimate is the one that describes the model's
 traces. This is not the commitment boundary of Scalena et al.\ \cite{scalena2026commitment}, where corruption mattered
@@ -380,9 +397,9 @@ probes, saves most at 128. The gap between the oracle and label-free stopping re
 \subsection{A Second Training Recipe}
 \label{sec:r1}
 DeepSeek-R1-Distill-Qwen-1.5B (last rows of the tables) behaves like a small Qwen3 on the first question. It is 81.5\%
-accurate, flips in 5.0\% of traces (95\% CI 4.1--6.1), close to Qwen3-0.6B, spends 67\% of its thinking after the first
-correct probe, and the oracle would save 51\% of its thinking tokens. Its flips again start from a less confident
-correct answer found later in the trace (AUC 0.68 and 0.59).
+accurate, flips in 5.0\% of traces (95\% CI 4.1--6.1; 3.4\% of traces that end naturally), close to Qwen3-0.6B,
+spends 67\% of its thinking after the first correct probe, and the oracle would save 51\% of its thinking tokens. Its
+flips again start from a less confident correct answer (AUC 0.65), but timing barely separates them (0.53).
 
 Stopping is different. Cross-validated rules save 28.5\% of R1-Distill's thinking tokens (20.3\% net) for a held-out
 loss of 0.8 points, and 37.6\% (31.4\% net) for 1.6 points, against an oracle saving of 51\%. The reason is the
@@ -393,8 +410,8 @@ revises. The detector again saves less than the rule at matched loss (Fig.~\ref{
 carry over between the families (Table~\ref{tab:transfer}). Rules tuned on R1-Distill cost the Qwen3 models 6.3--7.2
 points at the 2-point tolerance (5.4--6.6 at 0.5), and the detector 11--24 points; rules tuned on Qwen3 lose at most
 1.2 points on R1-Distill but save at most 24\% net. In the commitment test, R1-Distill behaves like Qwen3: the weighted
-effect is $+3.0$ points ($-0.9$ to 6.7), not significant, and only its flip traces respond ($+11.9$, 2.4 to 21.3), as
-for Qwen3-1.7B. It needed forced answers more often (10--26\% of weighted rows), and its probe noise is the highest of
+effect is $+3.0$ points ($-0.9$ to 6.7), not significant, and its flip traces respond ($+11.9$, 2.4 to 21.3), as
+for Qwen3-1.7B and with the same caveat. It needed forced answers more often (10--26\% of weighted rows), and its probe noise is the highest of
 the four models (Section~\ref{sec:limits}).
 
 \section{Discussion and Limitations}
@@ -404,8 +421,8 @@ The oracle's advantage comes partly from traces whose first correct answer is fl
 flips that we read as illustrations, the correct number appears as one reading of an ambiguous question or as an
 intermediate quantity; the model then settles on another reading and spends the rest of the trace confirming it. In
 one trace the model even verifies the gold value (``Let's say Erika has \$120 in savings\dots'') and concludes that the
-answer is \$350, the total after her income. Such answers are neither stable nor confident (Table~\ref{tab:pred}), so
-a rule that waits for stability or confidence stops on the model's \emph{final} reading. On hard problems, conversely,
+answer is \$350, the total after her income. Such answers are not stable, so a rule that waits for stability stops on the
+model's \emph{final} reading. On hard problems, conversely,
 early answers can be consistent and wrong. Both failure modes are consistent with what we measure, but three traces
 do not establish how often each occurs.
 
@@ -417,9 +434,9 @@ the thinking at a 128-token interval. A practical stopper for small Qwen3 models
 tokens or at reasoning transitions, as DEER does \cite{yang2025deer}), or use a signal that needs no probe at all, and
 is most useful on easy problems, where it saves 12--31\% net for a loss under one point, provided its thresholds are
 tuned on data as hard as the deployment's. The model matters as much as the problem: R1-Distill's early agreement is
-trustworthy and the same rules save 20\% of its tokens net, so a stopping rule has to be validated, and its thresholds
+trustworthy and the same rule families save 20\% of its tokens net, so a stopping rule has to be validated, and its thresholds
 tuned, on the model it will serve. Scale shifts the target further: flips matter mainly at 0.6B, where one in fourteen
-ever-correct traces ends wrong, while at 4B they are rare and three quarters of the thinking is redundant. Methods for
+ever-correct traces ends wrong (about 40\% of them by running out of budget), while at 4B they are rare and three quarters of the thinking is redundant. Methods for
 small models should therefore aim at cost more than at accuracy.
 
 \subsection{Limitations}
@@ -427,7 +444,9 @@ A forced answer is what the model writes when made to stop, which is the right q
 differ from what it would write after a natural stop. At the end of thinking, where both exist, they disagree on
 4.2\%, 1.1\% and 0.5\% of Qwen3 traces and on 4.2\% of R1-Distill traces (8.4\% and 8.8\% on MATH-500 for 0.6B and
 R1-Distill), mostly in format. A forced probe can also output an intermediate quantity that happens to equal the gold
-answer, so our flip rates are upper bounds on genuine reversals and the oracle is optimistic. Net cost approximates
+answer, so our flip rates are upper bounds on genuine reversals and the oracle is optimistic. Truncated traces are graded on
+an answer forced at the budget cap and make up 37--41\% of flips; a larger budget would turn some of them into kept
+traces, which is why we also report flips among traces that end naturally. Net cost approximates
 answer tokens by characters, which is close for numeric answers but overstates long expressions.
 
 The study covers two training recipes but one architecture lineage (R1-Distill is also built on a Qwen base model),
@@ -444,10 +463,11 @@ family would show whether the Qwen3/R1-Distill contrast is about training or arc
 
 \section{Conclusion}
 Forcing an answer every $\sim$128 thinking tokens shows how four small reasoning models use their thinking. Abandoning
-a correct answer is a real but small effect that shrinks with scale, whereas thinking past a settled answer is common
+a correct answer is a real but small effect that shrinks with scale (and part of it is the token budget cutting
+thinking short), whereas thinking past a settled answer is common
 and grows with scale. On Qwen3, label-free stopping rules and a learned stabilisation detector recover a small part of
 an oracle's savings once the cost of probing is counted, and within half a point of full accuracy cross-validation
-often prefers not to probe at all. On R1-Distill, whose early agreement is reliable, the same rules recover about 40\%.
+often prefers not to probe at all. On R1-Distill, whose early agreement is reliable, the same rule families recover about 40\% in net tokens.
 How much label-free stopping can save is thus a property of the model and of the data, to be measured, with its
 probing cost, before deployment.
 

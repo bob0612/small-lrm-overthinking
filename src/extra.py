@@ -23,7 +23,7 @@ import random
 import numpy as np
 
 from src.analysis import (RuleMatrix, all_rules, baseline, classify, cv_select, folds_of, load_traces, oracle,
-                          outcome, pick, rule_cons_conf)
+                          outcome, paired_ci, pick, rule_cons_conf)
 
 TOLS = (0.005, 0.02)
 
@@ -34,8 +34,10 @@ TOLS_CURVE = (0.0025, 0.005, 0.01, 0.02, 0.03, 0.05)
 def summary_of(cv, b_acc, b_tok):
     """Accuracy change against unrounded full-thinking accuracy, kept at 6 decimals so every table rounds the same
     number."""
-    return dict(acc=round(cv["acc"], 6), delta_acc=round(cv["acc"] - b_acc, 6), saved=round(1 - cv["tokens"] / b_tok, 6),
-                net_saved=round(1 - cv["net_tokens"] / b_tok, 6))
+    out = dict(acc=round(cv["acc"], 6), delta_acc=round(cv["acc"] - b_acc, 6), saved=round(1 - cv["tokens"] / b_tok, 6),
+               net_saved=round(1 - cv["net_tokens"] / b_tok, 6))
+    out.update({k: cv[k] for k in ("delta_acc_ci", "net_saved_ci") if k in cv})  # paired bootstrap, points / %
+    return out
 
 
 # ---------------------------------------------------------------- transfer
@@ -190,6 +192,7 @@ def detector_cv(traces, feats, labels, tol, target=None, folds=5):
     fs, ft = folds_of(traces, folds), folds_of(tt, folds)
     acc = tok = net = 0.0
     picks = []
+    ok_ho, net_ho = np.zeros(len(tt)), np.zeros(len(tt))
     for k in range(folds):
         idx = [i for i in range(len(traces)) if fs[i] != k]
         te = [i for i in range(len(tt)) if ft[i] == k]
@@ -198,10 +201,15 @@ def detector_cv(traces, feats, labels, tol, target=None, folds=5):
             res = [(tt[i]["probes"][-1]["ok"], tt[i]["probes"][-1]["t"], tt[i]["probes"][-1]["t"]) for i in te]
         else:
             res = detector_stops([tt[i] for i in te], [model(tf[i]) for i in te], th)
+        for i, x in zip(te, res):
+            ok_ho[i], net_ho[i] = x[0], x[2]
         picks.append(th)
         acc, tok, net = acc + sum(x[0] for x in res), tok + sum(x[1] for x in res), net + sum(x[2] for x in res)
     n = len(tt)
-    return dict(acc=acc / n, tokens=tok / n, net_tokens=net / n, thresholds=picks)
+    base_ok = np.array([r["probes"][-1]["ok"] for r in tt], float)
+    base_tok = np.array([r["probes"][-1]["t"] for r in tt], float)
+    ci = paired_ci(tt, np.ones(n, bool), ok_ho, net_ho, base_ok, base_tok)
+    return dict(acc=acc / n, tokens=tok / n, net_tokens=net / n, thresholds=picks, **ci)
 
 
 def auc_np(s, y):
