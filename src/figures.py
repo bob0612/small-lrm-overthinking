@@ -58,7 +58,7 @@ def fig_trajectory(S, split, path):
 
 def fig_pareto(S, split, path):
     models = list(S)
-    fig, axes = plt.subplots(1, len(models), figsize=(7.0, 2.35))
+    fig, axes = plt.subplots(1, len(models), figsize=(7.0, 2.6))
     if len(models) == 1:
         axes = [axes]
     for ax, m in zip(axes, models):
@@ -83,9 +83,9 @@ def fig_pareto(S, split, path):
         ax.grid(alpha=0.3)
     axes[0].set_ylabel("Accuracy (%)")
     h, lab = axes[0].get_legend_handles_labels()
-    fig.legend(h, lab, frameon=False, ncol=len(lab), loc="upper center", fontsize=7, handletextpad=0.3,
-               columnspacing=1.0)
-    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    fig.legend(h, lab, frameon=False, ncol=4, loc="upper center", fontsize=7, handletextpad=0.3,
+               columnspacing=1.2)
+    fig.tight_layout(rect=(0, 0, 1, 0.83))
     fig.savefig(path, **SAVE)
     plt.close(fig)
 
@@ -105,7 +105,9 @@ def fig_flip_by_level(S, path):
     for i, (m, res) in enumerate(S.items()):
         d = [res.get(f"math500-L{lv}", {}) for lv in range(1, 6)]
         ys = [100 * x.get("flip_rate", 0) for x in d]
-        ci = [wilson(x.get("flip_rate", 0), x.get("n_traces", 1)) for x in d]
+        # 95% bootstrap interval over problems (both samples of a problem resampled together); Wilson as fallback
+        ci = [tuple(x["flip_rate_ci"]) if "flip_rate_ci" in x else wilson(x.get("flip_rate", 0), x.get("n_traces", 1))
+              for x in d]
         xs = [lv + (i - (len(S) - 1) / 2) * w for lv in range(1, 6)]
         ax.bar(xs, ys, width=w, color=COLORS.get(m), label=LABEL.get(m, m))
         ax.errorbar(xs, ys, yerr=[[y - 100 * a for y, (a, _) in zip(ys, ci)], [100 * b - y for y, (_, b) in zip(ys, ci)]],
@@ -113,7 +115,8 @@ def fig_flip_by_level(S, path):
     ax.set_xlabel("MATH-500 difficulty level")
     ax.set_xticks(range(1, 6))
     ax.set_ylabel("Flip rate (%)")
-    ax.legend(frameon=False, fontsize=7, loc="upper left")
+    ax.legend(frameon=False, fontsize=7, loc="upper left", ncol=2)
+    ax.set_ylim(0, ax.get_ylim()[1] * 1.3)
     ax.grid(axis="y", alpha=0.3)
     fig.tight_layout()
     fig.savefig(path, **SAVE)
@@ -140,10 +143,32 @@ def main():
                     p["ok"] = GRADE(p["ans"], r["gold"])
                 fig_mechanism(r, os.path.join(a.out, "mechanism.pdf"))
                 break
+    ep = os.path.join(os.path.dirname(a.summary), "extra.json")
+    if os.path.exists(ep) and "curve" in json.load(open(ep)):
+        fig_matched(json.load(open(ep)), os.path.join(a.out, "matched.pdf"))
     if any("math500-L1" in r for r in S.values()):
         fig_flip_by_level(S, os.path.join(a.out, "flip_by_level.pdf"))
     print("figures written to", a.out)
 
+
+
+def fig_matched(E, path):
+    """Held-out accuracy loss against net tokens saved, CV rule vs learned detector, one point per tolerance."""
+    C = E["curve"]
+    fig, axes = plt.subplots(1, len(C), figsize=(7.0, 1.75), sharex=True)
+    for ax, (m, d) in zip(axes, C.items()):
+        for kind, col, mk in (("rule", "#4C72B0", "o"), ("detector", "#C44E52", "s")):
+            pts = sorted([(0.0, 0.0)] + [(-100 * v["delta_acc"], 100 * v["net_saved"]) for v in d[kind].values()])
+            ax.plot([p[0] for p in pts], [p[1] for p in pts], color=col, marker=mk, ms=3, lw=1,
+                    label="CV rule" if kind == "rule" else "Detector")
+        ax.set_title(LABEL.get(m, m), fontsize=8)
+        ax.set_xlabel("Held-out loss (points)")
+        ax.grid(alpha=0.3)
+    axes[0].set_ylabel("Net saved (%)")
+    axes[0].legend(frameon=False, fontsize=7, loc="upper left")
+    fig.tight_layout()
+    fig.savefig(path, **SAVE)
+    plt.close(fig)
 
 
 def fig_mechanism(trace, path):

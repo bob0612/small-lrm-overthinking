@@ -116,10 +116,16 @@ def first_correct_t(r: dict) -> int | None:
 
 
 # ---------------------------------------------------------------- stopping rules
-# A rule looks at the probes seen so far and says stop or not. The answer is the answer of
-# the probe where it stops; the cost is the number of thinking tokens used up to there.
+# A rule looks at the probes seen so far and says stop or not. The answer is the answer of the probe where it
+# stops; the cost is the number of thinking tokens used up to there. Each rule also says which probes a deployment
+# has to compute: rule[3](ps) is the index of the first probe it ever reads (None: only the probe where it stops,
+# as for a fixed budget, which simply caps thinking at B and forces one answer if the trace gets there).
+def _first_at(ps, tmin):
+    return next((i for i, p in enumerate(ps) if p["t"] >= tmin), len(ps) - 1)
+
+
 def rule_fixed(B):
-    return ("fixed", {"B": B}, lambda ps, j: ps[j]["t"] >= B)
+    return ("fixed", {"B": B}, lambda ps, j: ps[j]["t"] >= B, lambda ps: None)
 
 
 def rule_cons(k, tmin=0):
@@ -129,16 +135,18 @@ def rule_cons(k, tmin=0):
         c = ps[j]["cls"]
         return c >= 0 and all(ps[i]["cls"] == c for i in range(j - k + 1, j))
 
-    return ("consistency", {"k": k, "tmin": tmin}, f)
+    return ("consistency", {"k": k, "tmin": tmin}, f, lambda ps: max(0, _first_at(ps, tmin) - k + 1))
 
 
 def rule_conf(tau, tmin=0):
-    return ("confidence", {"tau": tau, "tmin": tmin}, lambda ps, j: ps[j]["t"] >= tmin and ps[j]["conf"] >= tau)
+    return ("confidence", {"tau": tau, "tmin": tmin}, lambda ps, j: ps[j]["t"] >= tmin and ps[j]["conf"] >= tau,
+            lambda ps: _first_at(ps, tmin))
 
 
 def rule_cons_conf(k, tau, tmin=0):
     c = rule_cons(k, tmin)[2]
-    return ("cons+conf", {"k": k, "tau": tau, "tmin": tmin}, lambda ps, j: ps[j]["conf"] >= tau and c(ps, j))
+    return ("cons+conf", {"k": k, "tau": tau, "tmin": tmin}, lambda ps, j: ps[j]["conf"] >= tau and c(ps, j),
+            lambda ps: max(0, _first_at(ps, tmin) - k + 1))
 
 
 def all_rules():
@@ -158,17 +166,24 @@ def stop_index(r: dict, rule) -> int:
     return len(ps) - 1
 
 
-def outcome(r: dict, j: int) -> tuple[bool, int, int]:
-    """(correct, thinking tokens, thinking + probe tokens) when stopping at probe j. Stopping at the last probe means
-    thinking ran to its natural end: the probes before it were still paid for, the last one is not needed."""
+def outcome(r: dict, j: int, first: int | None = 0) -> tuple[bool, int, int]:
+    """(correct, thinking tokens, thinking + probe tokens) when stopping at probe j, having computed the probes from
+    index `first` on (None: only probe j). Stopping at the last probe means thinking ran to its natural end, so the
+    last probe is not needed."""
     ps = r["probes"]
     j = min(j, len(ps) - 1)
-    probes = sum(p["cost"] for p in ps[: j + 1]) if j < len(ps) - 1 else sum(p["cost"] for p in ps[:-1])
+    lo = j if first is None else min(first, j)
+    hi = j + 1 if j < len(ps) - 1 else len(ps) - 1
+    probes = sum(p["cost"] for p in ps[lo:hi])
     return ps[j]["ok"], ps[j]["t"], ps[j]["t"] + probes
 
 
+def rule_outcome(r: dict, rule) -> tuple[bool, int, int]:
+    return outcome(r, stop_index(r, rule), rule[3](r["probes"]))
+
+
 def apply_rule(r: dict, rule) -> tuple[bool, int]:
-    ok, t, _ = outcome(r, stop_index(r, rule))
+    ok, t, _ = rule_outcome(r, rule)
     return ok, t
 
 
@@ -199,7 +214,7 @@ class RuleMatrix:
         self.ok, self.tok, self.net = np.zeros((R, N)), np.zeros((R, N)), np.zeros((R, N))
         for i, ru in enumerate(rules):
             for n, r in enumerate(traces):
-                self.ok[i, n], self.tok[i, n], self.net[i, n] = outcome(r, stop_index(r, ru))
+                self.ok[i, n], self.tok[i, n], self.net[i, n] = rule_outcome(r, ru)
         self.base_ok = np.array([r["probes"][-1]["ok"] for r in traces], float)
         self.base_tok = np.array([r["probes"][-1]["t"] for r in traces], float)
 
@@ -214,18 +229,22 @@ def folds_of(traces, folds=5, seed=0):
 
 
 def pick(M: RuleMatrix, mask, tol):
-    """Index of the rule with the fewest thinking tokens on `mask` whose accuracy is within tol of full thinking."""
+    """Index of the rule with the lowest net cost (thinking plus probe tokens) on `mask` whose accuracy is within tol
+    of full thinking, or None when full thinking without probes is cheaper than every qualifying rule."""
     base = M.base_ok[mask].mean()
     acc = M.ok[:, mask].mean(1)
-    tok = M.tok[:, mask].mean(1)
+    net = M.net[:, mask].mean(1)
     ok = np.where(acc >= base - tol - 1e-12)[0]
-    return int(ok[np.argmin(tok[ok])]) if len(ok) else None
+    if not len(ok):
+        return None
+    i = int(ok[np.argmin(net[ok])])
+    return i if net[i] < M.base_tok[mask].mean() else None
 
 
 def cv_select(traces, rules, folds=5, tol=0.005, seed=0, M=None, sel=None, target=None):
-    """For each fold, pick on the other folds the rule with the fewest tokens whose accuracy is within `tol` of full
-    thinking, and report its accuracy and tokens on the held-out fold (thinking tokens, and thinking plus probe tokens;
-    a fold where no rule qualifies runs full thinking without probes). `sel` restricts the evaluation to a subset of
+    """For each fold, pick on the other folds the rule with the lowest net cost whose accuracy is within `tol` of full
+    thinking, and report its accuracy and costs on the held-out fold (thinking tokens, and thinking plus probe tokens;
+    a fold where full thinking without probes is cheapest runs full thinking). `sel` restricts the evaluation to a subset of
     traces. With `target` (another RuleMatrix on the same problems), rules are picked on this model's training folds
     and evaluated on the target model's held-out fold."""
     M = M or RuleMatrix(traces, rules)
@@ -250,7 +269,8 @@ def cv_select(traces, rules, folds=5, tol=0.005, seed=0, M=None, sel=None, targe
             ru = M.rules[i]
             picks.append(f"{ru[0]}{ru[1]}")
         acc, tok, net, n = acc + a, tok + t, net + c, n + te.sum()
-    return dict(acc=acc / n, tokens=tok / n, net_tokens=net / n, picks=picks)
+    b_acc = T.base_ok[mt].mean()
+    return dict(acc=acc / n, delta_acc=round(acc / n - b_acc, 6), tokens=tok / n, net_tokens=net / n, picks=picks)
 
 
 # ---------------------------------------------------------------- statistics
@@ -405,6 +425,8 @@ def main():
                     res[f"math500-L{lv}"] = dict(n_traces=len(sub), acc_end=round(baseline(sub)[0], 4),
                                                  acc_oracle=round(oracle(sub)[0], 4),
                                                  flip_rate=round(sum(classify(r) == "flip" for r in sub) / len(sub), 4),
+                                                 flip_rate_ci=[round(x, 4) for x in bootstrap_ci(
+                                                     sub, lambda s: sum(classify(r) == "flip" for r in s) / len(s))],
                                                  tokens_end=round(baseline(sub)[1], 1))
         stab = [stabilization_fraction(r) for r in tr]
         res["all"]["mean_stabilization_fraction"] = round(sum(stab) / len(stab), 4)
@@ -422,7 +444,10 @@ def summarize_intervene(path: str, traces: list[dict] | None = None, B: int = 20
     """Commitment test. Traces were sampled with up to 50 per outcome category (kept, flip, late), so flips are
     over-represented; whole-population numbers weight each category by its share of the sampling frame (sample 0,
     not truncated, ever correct) and confidence intervals resample traces within categories. Whether a cut lies
-    after the stabilisation point is decided in characters, the unit in which the cut was made."""
+    after the stabilisation point is decided in characters, the unit in which the cut was made. Both the cut and the
+    probes are moved back to a line end, so a nominal position at or after the stabilisation probe gives a cut at or
+    after it whenever that probe sits at a line end (the thinking text needed to check the rest is not kept).
+    Rows that needed a forced answer stay in: dropping them would condition on an outcome of the corruption."""
     rows = [json.loads(line) for line in open(path)]
     frame = [r for r in (traces or []) if r["sample"] == 0 and not r["truncated"] and classify(r) != "never"]
     by_id = {r["id"]: r for r in frame}
@@ -496,7 +521,6 @@ def summarize_intervene(path: str, traces: list[dict] | None = None, B: int = 20
 
     out = dict(population=dict(pop), weights={c: round(w[c] / W, 4) for c in cats})
     out["weighted"] = block(P, True)
-    out["weighted_unforced"] = block([q for q in P if not (q["forced_clean"] or q["forced_corrupt"])], True)
     out["unweighted"] = block(P, False)
     out["by_category"] = {c: block([q for q in P if q["cat"] == c], False) for c in cats}
     kept = [q for q in P if q["cat"] == "kept"]

@@ -91,7 +91,7 @@ def table_stopping(S, E):
         cells = [signed(100 * (r["acc_oracle"] - b_acc)), pct(1 - r["tokens_oracle"] / full)]
         for tol in ("0.005", "0.02"):
             cv = r["cv"] if tol == "0.005" else r["cv_by_tolerance"][tol]
-            cells += [signed(100 * (cv["acc"] - b_acc)), pct(1 - cv["tokens"] / full), signed(100 * (1 - cv["net_tokens"] / full))]
+            cells += [signed(100 * cv["delta_acc"]), pct(1 - cv["tokens"] / full), signed(100 * (1 - cv["net_tokens"] / full))]
             d = E["detector"]["per_model"][m][tol] if E else None
             cells += [signed(100 * d["delta_acc"]), pct(d["saved"]), signed(100 * d["net_saved"])] if d else ["--"] * 3
         rows.append(f"{LABEL.get(m, m)} & " + " & ".join(cells) + r" \\")
@@ -129,15 +129,16 @@ def table_interval(E):
     """Probing every 128, 256 or 512 tokens: oracle saving, flip rate, probe overhead, and the CV rule's thinking-token
     and net savings (%)."""
     I = E["interval"]
-    rows = [r"\begin{tabular}{lrrrrrrrrr}", r"\toprule",
-            r" & & & & & \multicolumn{2}{c}{Within 0.5 points} & \multicolumn{2}{c}{Within 2 points} \\",
-            r"\cmidrule(lr){6-7}\cmidrule(lr){8-9}",
-            r"Model & Interval & Oracle saved & Flip & Overhead & Saved & Net & Saved & Net \\", r"\midrule"]
-    rows[0] = r"\begin{tabular}{lrrrrrrrr}"
+    rows = [r"\begin{tabular}{lrrrrrrrrrr}", r"\toprule",
+            r" & & & & & \multicolumn{3}{c}{Within 0.5 points} & \multicolumn{3}{c}{Within 2 points} \\",
+            r"\cmidrule(lr){6-8}\cmidrule(lr){9-11}",
+            r"Model & Interval & Oracle & Flip & Overhead & $\Delta$Acc. & Saved & Net & $\Delta$Acc. & Saved & Net \\",
+            r"\midrule"]
     for m, d in I.items():
         for i, (k, x) in enumerate(d.items()):
             rows.append(f"{LABEL.get(m, m) if i == 0 else ''} & {k} & {pct(x['oracle_saved'])} & {pct(x['flip_rate'])} & "
-                        f"{pct(x['probe_overhead'])} & {pct(x['cv_saved_0.005'])} & {signed(100 * x['cv_net_saved_0.005'])} & "
+                        f"{pct(x['probe_overhead'])} & {signed(100 * x['cv_delta_acc_0.005'])} & {pct(x['cv_saved_0.005'])} & "
+                        f"{signed(100 * x['cv_net_saved_0.005'])} & {signed(100 * x['cv_delta_acc_0.02'])} & "
                         f"{pct(x['cv_saved_0.02'])} & {signed(100 * x['cv_net_saved_0.02'])} \\\\")
         rows.append(r"\midrule")
     return finish(rows)
@@ -151,7 +152,7 @@ def table_transfer(E, tol="0.02"):
             r"& Tuned on & " + " & ".join(LABEL.get(m, m) for m in ms) + r" \\", r"\midrule"]
     for kind, T in (("Rule", E["transfer"][tol]), ("Detector", E["detector"]["transfer"][tol])):
         for i, src in enumerate(ms):
-            cells = [f"{signed(100 * T[f'{src}->{dst}']['delta_acc'])} / {pct(T[f'{src}->{dst}']['saved'])}" for dst in ms]
+            cells = [f"{signed(100 * T[f'{src}->{dst}']['delta_acc'])} / {signed(100 * T[f'{src}->{dst}']['net_saved'])}" for dst in ms]
             rows.append(f"{kind if i == 0 else ''} & {LABEL.get(src, src)} & " + " & ".join(cells) + r" \\")
         rows.append(r"\midrule")
     return finish(rows)

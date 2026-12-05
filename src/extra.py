@@ -4,7 +4,10 @@
   interval   how the main quantities change when probing every 256 or 512 tokens instead of 128
   detector   a learned stabilisation detector: logistic regression on label-free probe features that
              predicts whether the current answer is already the final one; stop when its score passes a
-             threshold. Thresholds and weights are chosen with the same grouped 5-fold CV as the rules.
+             threshold. Weights use the same grouped 5-fold CV as the rules, the threshold an inner 4-fold CV.
+  datasets   rules tuned on GSM8K applied to MATH-500 and back (same model)
+  curve      rule and detector at more tolerances, to compare them at matched held-out accuracy
+  precision  how often one fixed rule fires early and whether its answer is then final
 
 Usage: python -m src.extra results/qwen3-0.6b results/qwen3-1.7b results/qwen3-4b ... --out results/summary
 Writes <out>/extra.json.
@@ -20,14 +23,19 @@ import random
 import numpy as np
 
 from src.analysis import (RuleMatrix, all_rules, baseline, classify, cv_select, folds_of, load_traces, oracle,
-                          outcome, rule_cons_conf)
+                          outcome, pick, rule_cons_conf)
 
 TOLS = (0.005, 0.02)
 
 
+TOLS_CURVE = (0.0025, 0.005, 0.01, 0.02, 0.03, 0.05)
+
+
 def summary_of(cv, b_acc, b_tok):
-    return dict(acc=round(cv["acc"], 4), delta_acc=round(cv["acc"] - b_acc, 4), saved=round(1 - cv["tokens"] / b_tok, 4),
-                net_saved=round(1 - cv["net_tokens"] / b_tok, 4))
+    """Accuracy change against unrounded full-thinking accuracy, kept at 6 decimals so every table rounds the same
+    number."""
+    return dict(acc=round(cv["acc"], 6), delta_acc=round(cv["acc"] - b_acc, 6), saved=round(1 - cv["tokens"] / b_tok, 6),
+                net_saved=round(1 - cv["net_tokens"] / b_tok, 6))
 
 
 # ---------------------------------------------------------------- transfer
@@ -152,9 +160,11 @@ def train_detector(feats, labels):
 
 
 def choose_threshold(traces, scores, tol):
-    b_acc, _ = baseline(traces)
-    ok = [(t, th) for th in THRESH for a, t, _ in [detector_eval(traces, scores, th)] if a >= b_acc - tol - 1e-12]
-    return min(ok)[1] if ok else None
+    """Threshold with the lowest net cost among those within tol of full accuracy; None when full thinking without
+    probes is cheaper (the same objective as the rules)."""
+    b_acc, b_tok = baseline(traces)
+    ok = [(c, th) for th in THRESH for a, _, c in [detector_eval(traces, scores, th)] if a >= b_acc - tol - 1e-12]
+    return min(ok)[1] if ok and min(ok)[0] < b_tok else None
 
 
 def fit_and_threshold(traces, feats, labels, idx, tol, inner=4):
@@ -206,7 +216,7 @@ def auc_np(s, y):
     return float((ranks[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
 
 
-def detector(runs, mats):
+def detector(runs, mats=None):
     prep = {m: ([np.array(probe_features(r)) for r in tr], [np.array(stable_labels(r)) for r in tr]) for m, tr in runs.items()}
     out = {"features": FEATS, "per_model": {}, "transfer": {}}
     for m, tr in runs.items():
@@ -241,8 +251,50 @@ def detector(runs, mats):
     return out
 
 
+# ---------------------------------------------------------------- transfer across datasets
+def dataset_transfer(runs, mats):
+    """Rules picked on all GSM8K traces of a model, evaluated on all its MATH-500 traces, and the reverse. The two
+    datasets share no problems, so no fold split is needed."""
+    rules = all_rules()
+    out = {}
+    for m, tr in runs.items():
+        M = mats[m]
+        mask = {d: np.array([r["dataset"] == d for r in tr]) for d in ("gsm8k", "math500")}
+        for tol in TOLS:
+            for a, b in (("gsm8k", "math500"), ("math500", "gsm8k")):
+                i = pick(M, mask[a], tol)
+                te = mask[b]
+                b_acc, b_tok = M.base_ok[te].mean(), M.base_tok[te].mean()
+                if i is None:
+                    cv = dict(acc=b_acc, tokens=b_tok, net_tokens=b_tok)
+                    name = "full"
+                else:
+                    cv = dict(acc=M.ok[i, te].mean(), tokens=M.tok[i, te].mean(), net_tokens=M.net[i, te].mean())
+                    name = f"{rules[i][0]}{rules[i][1]}"
+                out.setdefault(m, {}).setdefault(str(tol), {})[f"{a}->{b}"] = dict(summary_of(cv, b_acc, b_tok), pick=name)
+    return out
+
+
+# ---------------------------------------------------------------- matched-accuracy comparison
+def curve(runs, mats):
+    """Held-out accuracy change and savings of the CV rule and the detector at several tolerances. A rule is the
+    best of 206 candidates on the training folds, so its held-out loss tends to exceed the tolerance; comparing the
+    two at matched held-out loss removes that difference."""
+    rules = all_rules()
+    out = {}
+    for m, tr in runs.items():
+        b_acc, b_tok = baseline(tr)
+        feats, labels = [np.array(probe_features(r)) for r in tr], [np.array(stable_labels(r)) for r in tr]
+        d = {"rule": {}, "detector": {}}
+        for tol in TOLS_CURVE:
+            d["rule"][str(tol)] = summary_of(cv_select(None, rules, tol=tol, M=mats[m]), b_acc, b_tok)
+            d["detector"][str(tol)] = summary_of(detector_cv(tr, feats, labels, tol), b_acc, b_tok)
+        out[m] = d
+    return out
+
+
 # ---------------------------------------------------------------- why rules work on one model and not another
-def rule_precision(runs, mats, k=4, tau=0.7):
+def rule_precision(runs, mats=None, k=4, tau=0.7):
     """For one fixed consistency+confidence rule: how often it fires before the end of thinking, and how often the
     answer it stops on is already the model's final answer."""
     ru = rule_cons_conf(k, tau)
@@ -264,14 +316,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--only", nargs="*", default=["transfer", "interval", "detector", "precision"])
+    ap.add_argument("--only", nargs="*", default=["transfer", "interval", "detector", "datasets", "curve", "precision"])
     a = ap.parse_args()
     runs = {os.path.basename(rd.rstrip("/")): load_traces(rd) for rd in a.runs}
     rules = all_rules()
-    mats = {m: RuleMatrix(tr, rules) for m, tr in runs.items()}
+    need_mats = {"transfer", "interval", "datasets", "curve"} & set(a.only)
+    mats = {m: RuleMatrix(tr, rules) for m, tr in runs.items()} if need_mats else None
     path = os.path.join(a.out, "extra.json")
     res = json.load(open(path)) if os.path.exists(path) else {}
-    for name, fn in [("transfer", transfer), ("interval", interval), ("detector", detector), ("precision", rule_precision)]:
+    for name, fn in [("transfer", transfer), ("interval", interval), ("detector", detector),
+                     ("datasets", dataset_transfer), ("curve", curve), ("precision", rule_precision)]:
         if name in a.only:
             res[name] = fn(runs, mats)
             print(name, "done", flush=True)

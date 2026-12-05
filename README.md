@@ -12,21 +12,21 @@ still depends on a number in the thinking after the answer stabilises.
 
 ## Reproduce the main results on a CPU (about 7-20 minutes)
 Every per-trace output of the GPU runs is committed under `results/`. From these, one script rebuilds every number,
-table and figure in the report and checks 201 numbers quoted in the text against the recomputed ones (the tables
-are generated from the same files).
+table and figure in the report and checks 178 claims in the text against the recomputed numbers (the tables are
+generated from the same files, and the check also confirms that the transfer table's diagonal equals Table III).
 ```bash
 git clone https://github.com/bob0612/small-lrm-overthinking && cd small-lrm-overthinking
 python -m venv .venv && source .venv/bin/activate          # Python 3.11-3.13
 pip install -r requirements-cpu.txt
 python -m pytest -q tests                                   # 4 CPU tests, ~2 s
-bash scripts/reproduce_cpu.sh                               # ends with "201/201 claims match the report."
+bash scripts/reproduce_cpu.sh                               # ends with "178/178 claims match the report."
 ```
 `scripts/reproduce_cpu.sh` runs, in order:
 ```bash
 python -m src.analysis $RUNS --out results/summary     # RUNS = the four results/ folders
-python -m src.extra    $RUNS --out results/summary     # threshold transfer, probe interval, detector, rule precision
+python -m src.extra    $RUNS --out results/summary     # model and dataset transfer, probe interval, detector, matched-loss curves, rule precision
 python -m src.tables  results/summary/summary.json --out report/tables     # Tables I-VI
-python -m src.figures results/summary/summary.json --out report/figures    # Figs. 1-4
+python -m src.figures results/summary/summary.json --out report/figures    # Figs. 1-5
 python -m src.verify  results/summary/summary.json                         # paper value vs recomputed value
 ```
 Run time: `src.analysis` and `src.extra` take about 3.5 min each on a 4-core cloud VM (single-threaded Python, so
@@ -85,8 +85,10 @@ Thinking mode, temperature 0.6, top-p 0.95, top-k 20 (also for R1-Distill), 2 sa
 (snapped back to a line end). Commitment test: up to 50 kept and all flip and late traces per model (sample 0, not
 truncated, ever correct), cuts at 25/50/75/90% of the thinking, seed 0; pooled results are weighted by category share
 with a trace-level stratified bootstrap. Threshold selection: 5-fold cross-validation grouped by problem (same folds
-for every model), tolerances 0.5 and 2 points, 206 rules; the detector's threshold is chosen by an inner 4-fold CV.
-Net cost adds 11 suffix tokens plus the answer (one token per character, plus one) for every probe up to the stop.
+for every model), tolerances 0.5 and 2 points, 206 rules, selected on net cost with full thinking (no probes) as a
+candidate; the detector's threshold is chosen the same way by an inner 4-fold CV. Net cost adds, for every probe a rule
+reads up to its stop, 11 suffix tokens plus the answer (one token per character, plus one); a fixed budget pays only
+for the one forced answer at its cap, and a rule with a minimum token count starts probing just in time.
 
 ## Layout
 | Path | What it does |
@@ -98,7 +100,7 @@ Net cost adds 11 suffix tokens plus the answer (one token per character, plus on
 | `src/analysis.py` | Outcome categories, answer equivalence classes, stopping rules and their net cost, grouped 5-fold CV, bootstrap CIs, flip predictors, weighted commitment-test summary |
 | `src/intervene.py` | Commitment test: corrupt the last number at 25/50/75/90% of the trace, continue, compare to clean resampling |
 | `src/tables.py`, `src/figures.py` | LaTeX tables and figures for the report |
-| `src/extra.py` | Threshold transfer between models (on held-out folds), probe-interval sensitivity, learned stabilisation detector, rule precision |
+| `src/extra.py` | Threshold transfer between models (on held-out folds) and between GSM8K and MATH-500, probe-interval sensitivity, learned stabilisation detector, rule vs detector at matched held-out loss, rule precision |
 | `src/verify.py` | Checks the numbers quoted in the report text against `summary.json` and `extra.json` |
 | `scripts/` | `pod_setup.sh`, `run_all.sh` (GPU), `reproduce_cpu.sh` (CPU) |
 | `tests/` | CPU tests with a fake character-level model (no GPU or download needed) |
