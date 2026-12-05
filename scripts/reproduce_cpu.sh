@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Rebuild every number, table and figure in the report from the per-trace outputs in results/ (CPU only, about 7 min on 4 cores,
-# 15-20 min on a slow 2-core machine),
+# Rebuild every number, table and figure in the report from the per-trace outputs in results/ (CPU only, about 10 min on 4 cores,
+# 20-25 min on a slow 2-core machine),
 # then check the recomputed numbers against the values printed in the report.
 set -euo pipefail
 export SOURCE_DATE_EPOCH=0   # byte-identical figure PDFs

@@ -34,8 +34,8 @@ def finish(rows):
 
 
 def table_outcomes(S):
-    rows = [r"\begin{tabular}{llrrrrrr}", r"\toprule",
-            r"Model & Data & Acc. & Oracle & Flip & Never & Tokens & Oracle tok. \\", r"\midrule"]
+    rows = [r"\begin{tabular}{llrrrrrrr}", r"\toprule",
+            r"Model & Data & Acc. & Oracle & Flip & Nat. & Never & Tokens & Oracle tok. \\", r"\midrule"]
     for m, res in S.items():
         for i, (k, name) in enumerate(DS):
             if k not in res:
@@ -43,7 +43,7 @@ def table_outcomes(S):
             r = res[k]
             never = r["categories"].get("never", 0) / r["n_traces"]
             rows.append(f"{LABEL.get(m, m) if i == 0 else ''} & {name} & {pct(r['acc_end'])} & {pct(r['acc_oracle'])} & "
-                        f"{pct(r['flip_rate'])} & {pct(never)} & {thousands(r['tokens_end'])} & "
+                        f"{pct(r['flip_rate'])} & {pct(r['flip_rate_natural'])} & {pct(never)} & {thousands(r['tokens_end'])} & "
                         f"{thousands(r['tokens_oracle'])} \\\\")
         rows.append(r"\midrule")
     return finish(rows)
@@ -78,7 +78,7 @@ def table_stopping(S, E):
     """Oracle, CV-selected rule and learned detector on held-out folds, at both tolerances: change in accuracy (points),
     thinking tokens saved and tokens saved net of probing (%)."""
     rows = [r"\begin{tabular}{lrrrrrrrrrrrrr}", r"\toprule",
-            r" & \multicolumn{2}{c}{Oracle} & \multicolumn{6}{c}{Within 0.5 points} & \multicolumn{6}{c}{Within 2 points} \\",
+            r" & \multicolumn{2}{c}{Oracle} & \multicolumn{6}{c}{Tolerance 0.5 points} & \multicolumn{6}{c}{Tolerance 2 points} \\",
             r"\cmidrule(lr){2-3}\cmidrule(lr){4-9}\cmidrule(lr){10-15}",
             r" & & & \multicolumn{3}{c}{Rule} & \multicolumn{3}{c}{Detector} & \multicolumn{3}{c}{Rule} & \multicolumn{3}{c}{Detector} \\",
             r"\cmidrule(lr){4-6}\cmidrule(lr){7-9}\cmidrule(lr){10-12}\cmidrule(lr){13-15}",
@@ -130,7 +130,7 @@ def table_interval(E):
     and net savings (%)."""
     I = E["interval"]
     rows = [r"\begin{tabular}{lrrrrrrrrrr}", r"\toprule",
-            r" & & & & & \multicolumn{3}{c}{Within 0.5 points} & \multicolumn{3}{c}{Within 2 points} \\",
+            r" & & & & & \multicolumn{3}{c}{Tolerance 0.5 points} & \multicolumn{3}{c}{Tolerance 2 points} \\",
             r"\cmidrule(lr){6-8}\cmidrule(lr){9-11}",
             r"Model & Interval & Oracle & Flip & Overhead & $\Delta$Acc. & Saved & Net & $\Delta$Acc. & Saved & Net \\",
             r"\midrule"]
